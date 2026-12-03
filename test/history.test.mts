@@ -30,12 +30,13 @@ store.ingestMessages([
   M('old', DANA, NOW - 20 * 86400, 'ancient question', false, 'Dana'),
 ]);
 
-let pulls = 0, linked = true, failPull = false, endedBadly = false;
+let pulls = 0, linked = true, failPull = false, endedBadly = false, stillSyncing = false;
 const live = {
   isPaired: () => linked,
   pullIfStale: async (ms: number) => {
     if (failPull) throw new Error('socket closed');
     if (endedBadly) return { ok: false, reason: 'closed_405', added: 0 };
+    if (stillSyncing) return { ok: false, reason: 'still_syncing', added: 40 };
     pulls++;
     return { ok: true, reason: 'idle', added: ms === 60_000 ? 2 : 0 };
   },
@@ -89,7 +90,10 @@ check('a failed pull never throws, it explains', bad.linked && bad.error === 'so
 failPull = false; endedBadly = true;
 const refused = await h.refresh();
 check('a session that ends badly is an error, not a fresh store', refused.linked && Boolean(refused.error?.includes('closed_405')), refused);
-endedBadly = false;
+endedBadly = false; stillSyncing = true;
+const slow = await h.refresh();
+check('a backlog still arriving is said plainly', slow.linked && Boolean(slow.error?.includes('still sending a backlog')), slow);
+stillSyncing = false;
 linked = false;
 check('no phone linked is said, not pulled', !(await h.refresh()).linked);
 
