@@ -30,10 +30,15 @@ store.ingestMessages([
   M('old', DANA, NOW - 20 * 86400, 'ancient question', false, 'Dana'),
 ]);
 
-let pulls = 0, linked = true, failPull = false;
+let pulls = 0, linked = true, failPull = false, endedBadly = false;
 const live = {
   isPaired: () => linked,
-  pullIfStale: async (ms: number) => { if (failPull) throw new Error('socket closed'); pulls++; return { added: ms === 60_000 ? 2 : 0 }; },
+  pullIfStale: async (ms: number) => {
+    if (failPull) throw new Error('socket closed');
+    if (endedBadly) return { ok: false, reason: 'closed_405', added: 0 };
+    pulls++;
+    return { ok: true, reason: 'idle', added: ms === 60_000 ? 2 : 0 };
+  },
   lastPull: () => 0,
 };
 const h = new History(store, live, 'Asia/Riyadh', { countryCode: '966', now: () => NOW * 1000 });
@@ -81,6 +86,10 @@ check('the refresh button uses the short threshold', (await h.refresh(60_000)).a
 failPull = true;
 const bad = await h.refresh();
 check('a failed pull never throws, it explains', bad.linked && bad.error === 'socket closed');
+failPull = false; endedBadly = true;
+const refused = await h.refresh();
+check('a session that ends badly is an error, not a fresh store', refused.linked && Boolean(refused.error?.includes('closed_405')), refused);
+endedBadly = false;
 linked = false;
 check('no phone linked is said, not pulled', !(await h.refresh()).linked);
 
