@@ -582,6 +582,7 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       if (!(await h.isPaired())) return text(`WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.`);
       const r = await acct.pull();
       const c = await h.store.counts();
+      if (r.reason === 'still_syncing') return text(`WhatsApp is still sending a backlog: ${r.added} messages so far, and it keeps going in the background. Check link_status or call sync_now again in a few minutes.`);
       if (!r.ok) return { content: [{ type: 'text' as const, text: `Pull FAILED (${r.reason}) after ${(r.ms / 1000).toFixed(1)}s; ${r.added} new messages arrived. Messages since the last good pull may be missing.` }], isError: true };
       return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.`);
     },

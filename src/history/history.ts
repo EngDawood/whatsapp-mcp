@@ -82,7 +82,10 @@ export class History {
     try {
       if (!(await this.live.isPaired())) return { linked: false, added: 0 };
       const r = (await this.live.pullIfStale(maxAgeMs)) as { added?: number; ok?: boolean; reason?: string } | null;
-      if (r && r.ok === false) return { linked: true, added: r.added ?? 0, error: `the pull ended early (${r.reason})` };
+      if (r && r.ok === false) {
+        const why = r.reason === 'still_syncing' ? 'WhatsApp is still sending a backlog, so the newest messages may be missing for a few minutes' : `the pull ended early (${r.reason})`;
+        return { linked: true, added: r.added ?? 0, error: why };
+      }
       return { linked: true, added: r?.added ?? 0 };
     } catch (e: any) {
       return { linked: true, added: 0, error: e?.message ?? 'unknown error' };

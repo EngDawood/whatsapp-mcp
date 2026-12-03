@@ -28,12 +28,20 @@ type Phase = 'idle' | 'connecting' | 'qr' | 'syncing';
 export interface SessionResult { reason: string; ok: boolean; added: number; ms: number }
 /** How long reads leave WhatsApp alone after a failed pull, so a refused login isn't retried on every call. */
 const RETRY_AFTER_FAIL_MS = 5 * 60_000;
-/** Endings that mean we caught up (or ran out of time while messages were still arriving). */
-const okReason = (r: string) => r === 'idle' || r === 'max_time';
+/** Only a session that went quiet after WhatsApp's backlog arrived has caught up; `max_time` means it was cut off. */
+const okReason = (r: string) => r === 'idle';
+/** What a caller gets when it stops waiting while the session is still running in the background. */
+export const STILL_SYNCING = 'still_syncing';
 
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
-const PULL_MAX_MS = 60_000;
+/**
+ * A pull ends as soon as the backlog is in and WhatsApp goes quiet, which takes seconds when we are current. The cap
+ * only matters after a long gap, when WhatsApp streams the backlog slowly (about 40 messages a minute was seen).
+ */
+const PULL_MAX_MS = 5 * 60_000;
+/** How long a caller waits for a pull. MCP clients give up at 60s. */
+const PULL_WAIT_MS = 50_000;
 const REUPLOAD_WAIT_MS = 30_000;
 /** Largest file get_media hands back. Bigger ones would swamp an agent's context anyway. */
 export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
@@ -242,8 +250,16 @@ export class Account extends RpcTarget {
     if (!this.session) {
       this.session = this.runSession({ pairing: false, maxMs: PULL_MAX_MS, idleMs: 4_000 })
         .finally(() => { this.session = null; });
+      // the session can outlast this call (and the caller's own timeout); the alarm keeps the object alive until it ends
+      await this.host.ctx.storage.setAlarm(Date.now() + 50);
     }
-    return this.session;
+    // Callers wait a bounded time. A big backlog keeps streaming in the background and a later call sees the result.
+    const session = this.session;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<SessionResult>((resolve) => {
+      timer = setTimeout(() => resolve({ reason: STILL_SYNCING, ok: false, added: this.sessionAdded, ms: PULL_WAIT_MS }), PULL_WAIT_MS);
+    });
+    return Promise.race([session, waited]).finally(() => clearTimeout(timer));
   }
 
   /** Pull if the store is older than maxAgeMs. Returns null if it was fresh enough. */
