@@ -172,7 +172,9 @@ const js = String.raw`
   function loadChats() {
     return api('/api/chats').then(function (j) {
       state.chats = j.chats;
-      status.textContent = j.paired ? 'Updated from WhatsApp ' + ago(j.lastPull) : 'WhatsApp is not linked. Stored messages are shown.';
+      status.textContent = !j.paired ? 'WhatsApp is not linked. Stored messages are shown.'
+        : j.lastFail ? 'Sync failed (' + j.lastFail.reason + ') ' + ago(j.lastFail.at) + '. Last good update ' + ago(j.lastPull) + '.'
+        : 'Updated from WhatsApp ' + ago(j.lastPull);
       if (state.tab === 'chats' && !state.searching) renderChats();
     });
   }

@@ -551,8 +551,9 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       }
       if (!i.paired) return text(`Not linked. The owner needs to scan a QR code at ${origin}/setup.${i.messages ? ` The ${i.messages} messages already stored are kept.` : ''}`);
       const last = i.lastPull ? when(Math.floor(i.lastPull / 1000)) : 'never';
+      const failed = i.lastFail ? ` WARNING: the latest pull failed (${i.lastFail.reason}, ${when(Math.floor(i.lastFail.at / 1000))}), so messages after the last good pull are missing. If it keeps failing, relink won't necessarily fix it; tell the owner.` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
-      return text(`Linked. Last pull ${last}. Stored: ${i.messages} messages across ${i.chats} chats.${unnamed} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
+      return text(`Linked. Last successful pull ${last}.${failed} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
     },
   );
 
@@ -581,6 +582,7 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       if (!(await h.isPaired())) return text(`WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.`);
       const r = await acct.pull();
       const c = await h.store.counts();
+      if (!r.ok) return { content: [{ type: 'text' as const, text: `Pull FAILED (${r.reason}) after ${(r.ms / 1000).toFixed(1)}s; ${r.added} new messages arrived. Messages since the last good pull may be missing.` }], isError: true };
       return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.`);
     },
   );

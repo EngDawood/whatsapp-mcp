@@ -11,7 +11,7 @@
  */
 import { RpcTarget } from 'cloudflare:workers';
 import { liveIntervals } from '../platform/polyfills.js';
-import { makeWASocket, DisconnectReason } from '@whiskeysockets/baileys';
+import { makeWASocket, DisconnectReason, fetchLatestWaWebVersion } from '@whiskeysockets/baileys';
 import type { WASocket } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-generator';
 import type { sqliteAuthState } from './auth-state.js';
@@ -24,7 +24,12 @@ import { contactText, xHandle } from '../web/ui.js';
 import type { Env } from '../index.js';
 
 type Phase = 'idle' | 'connecting' | 'qr' | 'syncing';
-export interface SessionResult { reason: string; added: number; ms: number }
+/** `ok` is false when the session ended for any reason other than a clean catch-up (e.g. `closed_405`). */
+export interface SessionResult { reason: string; ok: boolean; added: number; ms: number }
+/** How long reads leave WhatsApp alone after a failed pull, so a refused login isn't retried on every call. */
+const RETRY_AFTER_FAIL_MS = 5 * 60_000;
+/** Endings that mean we caught up (or ran out of time while messages were still arriving). */
+const okReason = (r: string) => r === 'idle' || r === 'max_time';
 
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
@@ -134,11 +139,31 @@ export class Account extends RpcTarget {
       }
     }
     this.auth.clear();
-    this.host.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'last_pull'`);
+    this.host.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('last_pull', 'last_try', 'last_fail')`);
+  }
+
+  /**
+   * The WhatsApp Web version to announce. The one baked into Baileys goes stale, and WhatsApp answers a stale client
+   * with 405 and no messages. Ask WhatsApp for the current one, remember it, and fall back to the remembered one (then
+   * to Baileys' own) when the lookup fails. Returns undefined to mean "use Baileys' default".
+   */
+  private async waVersion(): Promise<[number, number, number] | undefined> {
+    try {
+      const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(5_000) });
+      if (r.isLatest) {
+        this.store.setMeta('wa_version', r.version.join('.'));
+        return r.version as [number, number, number];
+      }
+      this.host.note(`wa version lookup: ${(r.error as any)?.message ?? 'no version found'}`);
+    } catch (e: any) {
+      this.host.note(`wa version lookup failed: ${e?.message}`);
+    }
+    const kept = (this.store.getMeta('wa_version') ?? '').split('.').map(Number);
+    return kept.length === 3 && kept.every(Number.isFinite) ? (kept as [number, number, number]) : undefined;
   }
 
   private async unlinkOnServer() {
-    const sock = makeWASocket({ auth: this.auth.state, logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
+    const sock = makeWASocket({ auth: this.auth.state, version: await this.waVersion(), logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
     try {
       await new Promise<void>((resolve, reject) => {
         const t = setTimeout(() => reject(new Error('timed out connecting')), 20_000);
@@ -162,11 +187,19 @@ export class Account extends RpcTarget {
   }
 
   linkInfo() {
-    return { paired: this.auth.isPaired(), lastPull: this.lastPull(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), lastPull: this.lastPull(), lastFail: this.lastFail(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
   }
 
+  /** When we last caught up with WhatsApp. A failed attempt doesn't move it. */
   lastPull(): number {
     return Number(this.store.getMeta('last_pull') ?? 0);
+  }
+
+  /** The most recent pull that failed, if no pull has succeeded since. */
+  lastFail(): { reason: string; at: number } | null {
+    const raw = this.store.getMeta('last_fail');
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch { return null; }
   }
 
   /** Where this account stands against the size limits, for the pages and the agent to explain. */
@@ -215,7 +248,12 @@ export class Account extends RpcTarget {
 
   /** Pull if the store is older than maxAgeMs. Returns null if it was fresh enough. */
   async pullIfStale(maxAgeMs: number): Promise<SessionResult | null> {
-    if (Date.now() - this.lastPull() < maxAgeMs) return null;
+    const now = Date.now();
+    if (now - this.lastPull() < maxAgeMs) return null;
+    const fail = this.lastFail();
+    if (fail && now - Number(this.store.getMeta('last_try') ?? 0) < RETRY_AFTER_FAIL_MS) {
+      throw new Error(`the last pull failed (${fail.reason}, ${Math.max(1, Math.round((now - fail.at) / 60_000))} min ago); trying again shortly`);
+    }
     return this.pull();
   }
 
@@ -325,7 +363,7 @@ export class Account extends RpcTarget {
   /** Callers waiting on the open socket (a media re-upload). A session doesn't end for being idle while any wait. */
   private holds = 0;
 
-  private runSession(opts: { pairing: boolean; maxMs: number; idleMs: number }): Promise<SessionResult> {
+  private async runSession(opts: { pairing: boolean; maxMs: number; idleMs: number }): Promise<SessionResult> {
     const started = Date.now();
     const intervalsBefore = new Set(liveIntervals);
     this.sessionAdded = 0;
@@ -333,6 +371,7 @@ export class Account extends RpcTarget {
     this.phase = 'connecting';
     this.qr = null;
     this.pairingCode = null;
+    const version = await this.waVersion();
 
     return new Promise<SessionResult>((resolve) => {
       let done = false;
@@ -366,9 +405,20 @@ export class Account extends RpcTarget {
         this.phase = 'idle';
         this.qr = null;
         this.pairingCode = null;
-        if (this.auth.isPaired() && reason !== 'logged_out') this.store.setMeta('last_pull', String(Date.now()));
+        const ok = okReason(reason);
+        if (this.auth.isPaired() && reason !== 'logged_out') {
+          const at = Date.now();
+          this.store.setMeta('last_try', String(at));
+          // last_pull is the last time we really caught up; a refused or broken session must not look like one
+          if (ok) {
+            this.store.setMeta('last_pull', String(at));
+            this.store.setMeta('last_fail', '');
+          } else {
+            this.store.setMeta('last_fail', JSON.stringify({ reason, at }));
+          }
+        }
         this.host.note(`session end: ${reason}, +${this.sessionAdded} messages`);
-        resolve({ reason, added: this.sessionAdded, ms: Date.now() - started });
+        resolve({ reason, ok, added: this.sessionAdded, ms: Date.now() - started });
       };
 
       const connect = () => {
@@ -377,6 +427,7 @@ export class Account extends RpcTarget {
       const open = () => {
         const sock = makeWASocket({
           auth: this.auth.state,
+          version,
           logger: silent((lvl, a) => this.host.note(`${lvl}: ${a.map(show).join(' ').slice(0, 300)}`)),
           syncFullHistory: true,
           markOnlineOnConnect: false, // stay invisible so the phone keeps notifying
