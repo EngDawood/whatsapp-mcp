@@ -11,7 +11,7 @@
  */
 import { RpcTarget } from 'cloudflare:workers';
 import { liveIntervals } from '../platform/polyfills.js';
-import { makeWASocket, DisconnectReason } from '@whiskeysockets/baileys';
+import { makeWASocket, DisconnectReason, fetchLatestWaWebVersion } from '@whiskeysockets/baileys';
 import type { WASocket } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-generator';
 import type { sqliteAuthState } from './auth-state.js';
@@ -142,8 +142,28 @@ export class Account extends RpcTarget {
     this.host.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('last_pull', 'last_try', 'last_fail')`);
   }
 
+  /**
+   * The WhatsApp Web version to announce. The one baked into Baileys goes stale, and WhatsApp answers a stale client
+   * with 405 and no messages. Ask WhatsApp for the current one, remember it, and fall back to the remembered one (then
+   * to Baileys' own) when the lookup fails. Returns undefined to mean "use Baileys' default".
+   */
+  private async waVersion(): Promise<[number, number, number] | undefined> {
+    try {
+      const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(5_000) });
+      if (r.isLatest) {
+        this.store.setMeta('wa_version', r.version.join('.'));
+        return r.version as [number, number, number];
+      }
+      this.host.note(`wa version lookup: ${(r.error as any)?.message ?? 'no version found'}`);
+    } catch (e: any) {
+      this.host.note(`wa version lookup failed: ${e?.message}`);
+    }
+    const kept = (this.store.getMeta('wa_version') ?? '').split('.').map(Number);
+    return kept.length === 3 && kept.every(Number.isFinite) ? (kept as [number, number, number]) : undefined;
+  }
+
   private async unlinkOnServer() {
-    const sock = makeWASocket({ auth: this.auth.state, logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
+    const sock = makeWASocket({ auth: this.auth.state, version: await this.waVersion(), logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
     try {
       await new Promise<void>((resolve, reject) => {
         const t = setTimeout(() => reject(new Error('timed out connecting')), 20_000);
@@ -343,7 +363,7 @@ export class Account extends RpcTarget {
   /** Callers waiting on the open socket (a media re-upload). A session doesn't end for being idle while any wait. */
   private holds = 0;
 
-  private runSession(opts: { pairing: boolean; maxMs: number; idleMs: number }): Promise<SessionResult> {
+  private async runSession(opts: { pairing: boolean; maxMs: number; idleMs: number }): Promise<SessionResult> {
     const started = Date.now();
     const intervalsBefore = new Set(liveIntervals);
     this.sessionAdded = 0;
@@ -351,6 +371,7 @@ export class Account extends RpcTarget {
     this.phase = 'connecting';
     this.qr = null;
     this.pairingCode = null;
+    const version = await this.waVersion();
 
     return new Promise<SessionResult>((resolve) => {
       let done = false;
@@ -406,6 +427,7 @@ export class Account extends RpcTarget {
       const open = () => {
         const sock = makeWASocket({
           auth: this.auth.state,
+          version,
           logger: silent((lvl, a) => this.host.note(`${lvl}: ${a.map(show).join(' ').slice(0, 300)}`)),
           syncFullHistory: true,
           markOnlineOnConnect: false, // stay invisible so the phone keeps notifying
