@@ -10,6 +10,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { sqliteAuthState } from './auth-state.js';
 import { Store, hasSchema, initSchema, isLeftover, isLegacy, migrateLegacy } from '../store/store.js';
 import { Account } from './account.js';
+import type { Health } from './health.js';
 import { Vault } from '../account/vault.js';
 import type { AccountRecord } from '../account/vault.js';
 import type { Env } from '../index.js';
@@ -80,6 +81,14 @@ export class WhatsAppStore extends DurableObject<Env> {
   timezone(): string { return this.env.TIMEZONE || this.meta('tz') || 'UTC'; }
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
+
+  /** What the daily check needs, without a key: whether a phone is linked and how the last pulls went. */
+  health(): Health {
+    if (!hasSchema(this.ctx.storage.sql)) return { paired: false, lastPull: 0, lastFail: null };
+    let lastFail: Health['lastFail'] = null;
+    try { lastFail = JSON.parse(this.meta('last_fail') || 'null'); } catch {}
+    return { paired: this.isPaired(), lastPull: Number(this.meta('last_pull') ?? 0), lastFail };
+  }
 
   private meta(k: string): string | null {
     return this.ctx.storage.sql.exec<{ v: string }>(`SELECT v FROM meta WHERE k = ?`, k).toArray()[0]?.v ?? null;

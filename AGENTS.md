@@ -31,6 +31,7 @@ Hold these on every change:
 - **Search tokens.** `fold` and `core` in `src/store/search-index.ts` decide what a word is (Arabic normalisation, definite-prefix stripping). Any change to them, or to `entriesOf`/`needsOf`, bumps `INDEX_VERSION` so existing stores rebuild their filters on the next search; the query side (`matches`/`hasTerm` in `src/store/store.ts`) must apply the same `core`.
 - **Time.** `TIMEZONE` wins over the zone saved at sign-up (`WhatsAppStore.timezone`). Day windows for tools come from `src/history/zone.ts`.
 - **Waiting on a reply.** `unanswered` and `digest` in `src/store/store.ts` share one rule: the owner's reaction counts as a reply, the customer's reaction is not a new message, groups never wait.
+- **Pull failures.** A pull's reason is shown in four places: `refresh` in `src/history/history.ts`, `link_status` and `sync_now` in `src/mcp/server.ts`, the chats page status line, and the daily email in `src/whatsapp/health.ts`. A new failure reason that needs specific advice (like `no_backlog_signal` → relink) goes in all of them.
 - **Agent guidance.** The MCP `instructions` string and each tool's `description` in `src/mcp/server.ts` are what Muse and Claude read to decide which tool to call. When adding or changing a tool, update them there; that string is the single source of truth for how assistants use the server.
 
 ## Making a change

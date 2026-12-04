@@ -85,6 +85,8 @@ Workers Paid is required: the first history import needs more CPU than the free 
 
 **Syncing happens when an assistant asks.** There is no scheduled pull, because the data key only exists while someone is signed in. WhatsApp queues messages for a linked device for a limited time, so a server nobody uses for weeks may need a relink and re-import.
 
+**A daily health check emails you when sync breaks.** At 08:43 Riyadh a cron reads what pulls leave in the clear (linked or not, last good pull, last failure) and, if a pull failed after the last good one or nothing has pulled for 26 hours, emails the owner through `notify` (`src/account/notify.ts`). It can't pull itself: that needs the key. Its verdict always goes to the Workers log as `{"health": ...}`; the email needs `ALERT_EMAIL`, `ALERT_TO` and `ALERT_FROM` (see Configuration).
+
 **Search reads a block per match, not the whole history.** Each block of about 128 messages carries a keyed filter of the words it can't contain, and a search decrypts only the blocks that might match. Several queries share one pass, so `search_messages` takes a list.
 
 **Search is exact words.** Whole words, case and accents ignored. Arabic is matched the way people write it: diacritics and tatweel dropped, أ إ آ as ا, ى as ي, ة as ه, Arabic-Indic digits as 0-9, and the prefixes ال, بال, كال and لل stripped, so الطلب and طلب find each other. Several words must all appear, "quoted words" must appear together in order, and a trailing `*` matches word starts. Not fuzzy, no stemming.
@@ -184,6 +186,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/whatsapp/translate.ts` | WhatsApp's wire format to plain events (message, reaction, edit, delete), media refs, quoted replies. Pure. New message kinds go here. |
 | `src/whatsapp/auth-state.ts` | Baileys auth state on the Durable Object's SQLite, sealed. |
 | `src/whatsapp/media.ts`, `transcribe.ts` | Download and decrypt files from WhatsApp's CDN; voice notes to text on Workers AI. |
+| `src/whatsapp/health.ts` | The daily health check's verdict from the keyless pull state. Pure. |
 | `src/whatsapp/phone.ts` | Phone numbers in any format to WhatsApp jids. |
 | `src/store/store.ts` | Schema, applying events, every query, search, notes, `unanswered` and `digest`, the legacy migration. |
 | `src/store/names.ts` | Who a chat or sender is: one ranking, returns `{ name, numberOnly }`. |
@@ -264,6 +267,7 @@ Durable Object SQLite bills rows read and written, and a write costs about a tho
 | `TIMEZONE` | var | `Asia/Riyadh`. Wins over the zone saved at sign-up. |
 | `DEFAULT_COUNTRY_CODE` | var | `966`. For numbers saved without a country code. |
 | `AI` | Workers AI binding | Set. Turns on `transcribe_audio`. |
+| `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | `send_email` binding and vars, optional | Email for the daily health check. Needs Email Routing on the sending domain and `ALERT_TO` verified there. Without them the check only logs. |
 | `TRANSCRIBE_MODEL` | var, optional | Unset, so `@cf/openai/whisper-large-v3-turbo`. |
 | `OAUTH_KV` | KV binding | Namespace named `WA_OAUTH_KV`; the binding name can't change because the OAuth library reads `env.OAUTH_KV`. |
 | `WA` | Durable Object | `WhatsAppStore`, one instance named `owner`. |
