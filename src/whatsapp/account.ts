@@ -32,6 +32,16 @@ const RETRY_AFTER_FAIL_MS = 5 * 60_000;
 const okReason = (r: string) => r === 'idle';
 /** What a caller gets when it stops waiting while the session is still running in the background. */
 export const STILL_SYNCING = 'still_syncing';
+/**
+ * A pull whose connection opened but never got WhatsApp's "pending messages delivered" signal, and then heard nothing.
+ * Seen when the linked device had stopped receiving new messages: every pull ran to max_time with nothing new, and an
+ * unlink and rescan fixed it. Not a success: quiet here means WhatsApp isn't delivering, not that we are caught up.
+ */
+export const NO_BACKLOG_SIGNAL = 'no_backlog_signal';
+/** How long after the connection opens a pull waits for that signal before giving up, if nothing is arriving. */
+const NO_SIGNAL_MS = 90_000;
+/** How long nothing must have arrived for the missing signal to count. */
+const NO_SIGNAL_QUIET_MS = 30_000;
 
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
@@ -393,6 +403,7 @@ export class Account extends RpcTarget {
       let done = false;
       let lastActivity = Date.now();
       let backlogDelivered = false;
+      let openedAt = 0;
       let restarts = 0;
       const touch = () => { lastActivity = Date.now(); };
       const baseCount = this.store.counts().messages;
@@ -464,6 +475,7 @@ export class Account extends RpcTarget {
               if (u.connection === 'open') {
                 this.qr = null;
                 this.phase = 'syncing';
+                if (!openedAt) openedAt = Date.now();
                 this.host.note('open');
                 // group names only come from an explicit fetch
                 sock.groupFetchAllParticipating()
@@ -519,6 +531,9 @@ export class Account extends RpcTarget {
         if (opts.pairing && !paired && now - this.lastPoll > PAIR_ABANDON_MS) return void finish('abandoned');
         if (!paired) return; // waiting on a scan
         if (this.holds) return;
+        if (!opts.pairing && openedAt && !backlogDelivered && now - openedAt > NO_SIGNAL_MS && now - lastActivity > NO_SIGNAL_QUIET_MS) {
+          return void finish(NO_BACKLOG_SIGNAL);
+        }
         // a first link waits for WhatsApp's own "100%"; a plain pull just waits for quiet
         const historyDone = !opts.pairing || this.historyProgress === 100;
         if (backlogDelivered && historyDone && now - lastActivity > opts.idleMs) void finish('idle');

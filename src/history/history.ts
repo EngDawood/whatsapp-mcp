@@ -64,6 +64,9 @@ export type Resolution =
   | { ok: true; jid: string; name: string }
   | { ok: false; reason: 'none' | 'ambiguous'; ref: string; matches: { jid: string; name: string }[] };
 
+/** What fixed a link that connects but receives nothing. */
+export const RELINK_HINT = "the owner should remove this device under Linked devices on the phone, then use 'Unlink and scan again' (stored messages are kept)";
+
 export class History {
   constructor(
     readonly store: Records,
@@ -83,7 +86,9 @@ export class History {
       if (!(await this.live.isPaired())) return { linked: false, added: 0 };
       const r = (await this.live.pullIfStale(maxAgeMs)) as { added?: number; ok?: boolean; reason?: string } | null;
       if (r && r.ok === false) {
-        const why = r.reason === 'still_syncing' ? 'WhatsApp is still sending a backlog, so the newest messages may be missing for a few minutes' : `the pull ended early (${r.reason})`;
+        const why = r.reason === 'still_syncing' ? 'WhatsApp is still sending a backlog, so the newest messages may be missing for a few minutes'
+          : r.reason === 'no_backlog_signal' ? `WhatsApp connected but isn't delivering new messages to this server, so the newest are missing; ${RELINK_HINT}`
+          : `the pull ended early (${r.reason})`;
         return { linked: true, added: r.added ?? 0, error: why };
       }
       return { linked: true, added: r?.added ?? 0 };
