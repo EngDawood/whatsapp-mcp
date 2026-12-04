@@ -274,7 +274,7 @@ Durable Object SQLite bills rows read and written, and a write costs about a tho
 
 ## Debugging
 
-With `WA_PIN` set, `GET /debug` with header `x-pin: <WA_PIN>` returns the session phase, whether a phone is linked, whether the object has a key, the message count and the last session events. It shows no message content, names or numbers, on purpose. Logs carry counts and timings only.
+With `WA_PIN` set, `GET /debug` with header `x-pin: <WA_PIN>` returns the session phase, whether a phone is linked, whether the object has a key, the message count and the last session events (`events`, in memory since the last restart). `history` keeps the last 200 session lines (open, close codes, backlog delivered, history chunks, session end) with UTC dates across restarts; Baileys' own warnings are never kept. It shows no message content, names or numbers, on purpose. Logs carry counts and timings only.
 
 Local: `npm run dev` with a `.dev.vars` containing `WA_OWNER_PASSWORD=...`. Linking a phone from local dev makes a second linked device, so avoid it on the business number.
 

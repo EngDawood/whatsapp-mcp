@@ -76,7 +76,11 @@ export interface Host {
   env: Env;
   meta(k: string): string | null;
   setMeta(k: string, v: string): void;
-  note(msg: string): void;
+  /**
+   * Add a line to the /debug log. `keep` also saves it so it outlives a restart: only for lines this file writes
+   * in a fixed shape (states, close codes, counts). Baileys' own warnings can carry numbers, so they are never kept.
+   */
+  note(msg: string, keep?: boolean): void;
   /** Drop this open account (after its data is erased). */
   forget(): void;
 }
@@ -415,7 +419,7 @@ export class Account extends RpcTarget {
         const total = baseCount + this.sessionAdded;
         const v = verdict({ messages: total, bytes: this.host.ctx.storage.sql.databaseSize ?? 0 }, limits, opts.pairing);
         if (!v) return;
-        this.host.note(`over the size limit (${total} messages): ${v}`);
+        this.host.note(`over the size limit (${total} messages): ${v}`, true);
         await finish(v === 'reject' ? 'rejected' : 'full');
         if (v === 'reject') await this.reject(total);
         else this.host.setMeta('full', '1');
@@ -444,7 +448,7 @@ export class Account extends RpcTarget {
             this.store.setMeta('last_fail', JSON.stringify({ reason, at }));
           }
         }
-        this.host.note(`session end: ${reason}, +${this.sessionAdded} messages`);
+        this.host.note(`session end: ${reason}, +${this.sessionAdded} messages`, true);
         resolve({ reason, ok, added: this.sessionAdded, ms: Date.now() - started });
       };
 
@@ -470,13 +474,13 @@ export class Account extends RpcTarget {
 
             if (ev['connection.update']) {
               const u = ev['connection.update'];
-              if (u.qr) { this.qr = u.qr; this.phase = 'qr'; this.host.note('qr'); }
-              if (u.receivedPendingNotifications) { backlogDelivered = true; this.host.note('backlog delivered'); }
+              if (u.qr) { this.qr = u.qr; this.phase = 'qr'; this.host.note('qr', true); }
+              if (u.receivedPendingNotifications) { backlogDelivered = true; this.host.note('backlog delivered', true); }
               if (u.connection === 'open') {
                 this.qr = null;
                 this.phase = 'syncing';
                 if (!openedAt) openedAt = Date.now();
-                this.host.note('open');
+                this.host.note('open', true);
                 // group names only come from an explicit fetch
                 sock.groupFetchAllParticipating()
                   .then((g) => this.store.upsertChatNames(Object.values(g)))
@@ -484,7 +488,7 @@ export class Account extends RpcTarget {
               }
               if (u.connection === 'close') {
                 const code = (u.lastDisconnect?.error as any)?.output?.statusCode;
-                this.host.note(`close ${code}`);
+                this.host.note(`close ${code}`, true);
                 if (code === DisconnectReason.loggedOut) {
                   this.auth.clear();
                   await finish('logged_out');
@@ -507,7 +511,7 @@ export class Account extends RpcTarget {
               this.store.upsertChatNames(h.chats ?? []);
               this.sessionAdded += this.store.ingestMessages(h.messages ?? []);
               if (typeof h.progress === 'number') this.historyProgress = h.progress;
-              this.host.note(`history chunk: ${h.messages?.length ?? 0} msgs, progress ${h.progress ?? '-'}`);
+              this.host.note(`history chunk: ${h.messages?.length ?? 0} msgs, progress ${h.progress ?? '-'}`, true);
             }
             if (ev['messages.upsert']) this.sessionAdded += this.store.ingestMessages(ev['messages.upsert'].messages);
             if (ev['messaging-history.set'] || ev['messages.upsert']) await guard();

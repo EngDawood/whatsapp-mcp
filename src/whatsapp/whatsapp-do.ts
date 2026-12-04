@@ -18,6 +18,8 @@ export type { SessionResult } from './account.js';
 export { MEDIA_MAX_BYTES } from './account.js';
 
 const LOCK_AFTER = 5;
+/** Session lines /debug keeps across restarts: about the last ten sessions. */
+const KEPT_EVENTS = 200;
 const MAX_LOCK_MS = 60 * 60_000;
 const b64 = (b: ArrayBuffer) => Buffer.from(b).toString('base64');
 
@@ -112,16 +114,26 @@ export class WhatsAppStore extends DurableObject<Env> {
     const host = {
       ctx: this.ctx, env: this.env,
       meta: (k: string) => this.meta(k), setMeta: (k: string, v: string) => this.setMeta(k, v),
-      note: (m: string) => this.note(m), forget: () => { this.opened = null; },
+      note: (m: string, keep?: boolean) => this.note(m, keep), forget: () => { this.opened = null; },
     };
     const account = new Account(host, auth, new Store(sql, tx, vault));
     this.opened = { dek, account };
     return account;
   }
 
-  private note(msg: string) {
-    this.events.push(`${new Date().toISOString().slice(11, 19)} ${msg}`);
+  private note(msg: string, keep = false) {
+    const now = new Date().toISOString();
+    this.events.push(`${now.slice(11, 19)} ${msg}`);
     if (this.events.length > 80) this.events.shift();
+    if (keep) {
+      // in meta, which needs no key: these lines are states and counts, never names, numbers or content
+      const kept = this.keptEvents();
+      kept.push(`${now.slice(0, 16).replace('T', ' ')} ${msg}`);
+      this.setMeta('events', JSON.stringify(kept.slice(-KEPT_EVENTS)));
+    }
+  }
+  private keptEvents(): string[] {
+    try { return JSON.parse(this.meta('events') ?? '[]'); } catch { return []; }
   }
 
 
@@ -136,6 +148,8 @@ export class WhatsAppStore extends DurableObject<Env> {
     return {
       phase: this.opened?.account.sessionPhase() ?? 'idle', paired: this.isPaired(), unlocked: Boolean(this.opened),
       lastPull: Number(this.meta('last_pull') ?? 0), messages: one(`SELECT COUNT(*) n FROM messages`), events: this.events,
+      // the session lines from before the last restart too, with dates (UTC)
+      history: this.keptEvents(),
     };
   }
 }
