@@ -300,7 +300,6 @@ Local: `npm run dev` with a `.dev.vars` containing `WA_OWNER_PASSWORD=...`. Link
 - If WhatsApp logs the device out, nothing says so until the next `link_status`.
 - Nothing changes the password yet (`rewrap` in `vault.ts` and `replaceAccount` exist; nothing calls them).
 - Wrong-password lockouts can lock the owner out of new sign-ins for up to an hour; connected assistants keep working.
-- `get_media` follows the download location in the message without checking its host, so a crafted message can make the Worker fetch another address.
 - One-letter prefix searches (`a*`) read nearly everything.
 
 ## Origin and license
