@@ -11,6 +11,7 @@ import { History, FRESH, RELINK_HINT, type Resolution } from '../history/history
 import type { Note, Store } from '../store/store.js';
 import { isPlaceholder, numberLabel } from '../store/names.js';
 import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
+import { FILE_LINK_SECONDS, mintFileLink } from '../account/auth.js';
 
 /** Search results are for skimming; a long broadcast shouldn't flood the context. get_messages has the full text. */
 const clip = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}... [+${s.length - n} chars]` : s);
@@ -35,8 +36,13 @@ const hitTag = (r: Record<string, any>, chat: string) => (r.media ? mediaTag(r, 
 /** "(replying to ...)" for a message that quotes another, so an agent can follow a thread. */
 const replyTag = (r: Record<string, any>) => (r.reply_to ? ` (replying to "${r.reply_to.b || 'a message'}")` : '');
 const TEXTUAL = /^(text\/|application\/(json|xml|csv)\b)/;
+const FILE_LINK_MINUTES = FILE_LINK_SECONDS / 60;
+const EXT: Record<string, string> = { 'application/pdf': '.pdf', 'video/mp4': '.mp4', 'application/zip': '.zip' };
+const extOf = (mime: string) => EXT[mime] ?? '';
 
 const displayNumber = numberLabel;
+/** A file name safe for a URL path and a download header. */
+export const safeName = (name: string) => name.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
 
 type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...a: A) => R | Promise<Awaited<R>> : never };
 /** What the owner can change on this server: notes, and names for numbers. Nothing here reaches WhatsApp. */
@@ -50,7 +56,10 @@ const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats
     ? `No chat matches "${r.ref}". ${hint} ${NAME_HINT}`
     : `"${r.ref}" matches several chats, pick one by jid:\n` + r.matches.map((m) => `${m.name} | ${m.jid}`).join('\n');
 
-export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string) {
+/** Makes a short-lived download link for one message's file (see mintFileLink in account/auth.ts). */
+export type FileLinks = (chat: string, id: string, name: string) => Promise<string>;
+
+export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string, fileLink?: FileLinks) {
   const TZ = h.tz;
   const canTranscribe = Boolean(env.AI);
   const outside = outsideProviders(env.TRANSCRIBE_MODEL);
@@ -425,7 +434,8 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       description:
         'Fetch the file behind a photo, sticker, voice note, audio, video or document. Take `message_id` from the "(media id: ...)" in get_messages or ' +
         'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, audio as audio, ' +
-        'text documents as text, and other files (PDFs, videos) as an embedded file. Files over 10 MB are refused. ' +
+        'text documents as text. Other files (PDFs, Word and Excel files, videos) come back as a private download link that works for ' +
+        `${FILE_LINK_MINUTES} minutes: fetch that URL to read the file, or hand it to the user. Files over 10 MB are refused. ` +
         "WhatsApp keeps files for a few weeks; for older ones the phone is asked to upload the file again, which only works while it is online and still has it." +
         (canTranscribe ? ' For what a voice note says, transcribe_audio is cheaper than fetching the audio.' : ''),
       inputSchema: {
@@ -444,8 +454,14 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       if (r.kind === 'image' || r.kind === 'sticker') return { content: [about, { type: 'image' as const, data: r.data, mimeType: mime }] };
       if (r.kind === 'audio') return { content: [about, { type: 'audio' as const, data: r.data, mimeType: mime }] };
       const uri = `whatsapp://media/${encodeURIComponent(c.jid)}/${encodeURIComponent(message_id)}`;
-      const resource = TEXTUAL.test(mime) ? { uri, mimeType: mime, text: Buffer.from(r.data, 'base64').toString('utf8') } : { uri, mimeType: mime, blob: r.data };
-      return { content: [about, { type: 'resource' as const, resource }] };
+      if (TEXTUAL.test(mime)) return { content: [about, { type: 'resource' as const, resource: { uri, mimeType: mime, text: Buffer.from(r.data, 'base64').toString('utf8') } }] };
+      // Chat apps refuse other files inside a tool result (Claude: "Resources of type 'application/pdf' are not
+      // currently supported"), and one refused part loses the whole answer. A link the assistant can download works.
+      if (fileLink) {
+        const url = await fileLink(c.jid, message_id, r.name ?? `${r.kind}${extOf(mime)}`);
+        return text(`${about.text}\nDownload link (works for ${FILE_LINK_MINUTES} minutes, for this one file): ${url}\nFetch it to read the file, or give it to the user to open.`);
+      }
+      return { content: [about, { type: 'resource' as const, resource: { uri, mimeType: mime, blob: r.data } }] };
     },
   );
 
@@ -607,7 +623,13 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const { account, store, history } = await connect(env, who);
-  const server = buildServer(history, store, account as unknown as AccountOps, env, new URL(request.url).origin);
+  const origin = new URL(request.url).origin;
+  const fileLink: FileLinks = async (chat, id, name) => {
+    const token = await mintFileLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, { chat, id });
+    // the name at the end is only for whoever saves the file; the token alone picks it
+    return `${origin}/file/${token}/${encodeURIComponent(safeName(name))}`;
+  };
+  const server = buildServer(history, store, account as unknown as AccountOps, env, origin, fileLink);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);

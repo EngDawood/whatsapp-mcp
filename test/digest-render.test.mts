@@ -32,7 +32,18 @@ store.ingestMessages([
 
 const live = { isPaired: async () => true, pullIfStale: async () => null, lastPull: async () => 0 };
 const h = new History(store, live, TZ, { countryCode: '966' });
-const server = buildServer(h, store, {} as any, {} as any, 'https://example.test');
+// get_media: a PDF comes back as a link (chat apps refuse a PDF inside a tool result); text stays inline
+const files: Record<string, { kind: string; mime: string; name?: string; body: string }> = {
+  pdf1: { kind: 'document', mime: 'application/pdf', name: 'invoice.pdf', body: '%PDF-1.4' },
+  txt1: { kind: 'document', mime: 'text/plain; charset=utf-8', name: 'notes.txt', body: 'hello' },
+};
+const acct = { fetchMedia: async (_chat: string, id: string) => {
+  const f = files[id];
+  return f ? { ok: true, kind: f.kind, mime: f.mime, name: f.name, data: Buffer.from(f.body).toString('base64'), size: f.body.length, reuploaded: false } : { ok: false, error: 'no such file' };
+} };
+const linked: string[] = [];
+const fileLink = async (chat: string, id: string, name: string) => { linked.push(`${chat}|${id}|${name}`); return `https://example.test/file/TOKEN/${name}`; };
+const server = buildServer(h, store, acct as any, {} as any, 'https://example.test', fileLink);
 const [a, b] = InMemoryTransport.createLinkedPair();
 await server.connect(a);
 const client = new Client({ name: 't', version: '0' });
@@ -63,6 +74,12 @@ check('mark done', (await call('update_note', { id: 1, done: true })) === 'Note 
 check('a done note leaves the digest', !(await call('daily_digest', { date: '2026-11-18' })).includes('#1 '));
 check('clear a reminder, then delete', (await call('update_note', { id: 3, remind_on: 'none' })) === 'Note #3: reminder cleared.' && (await call('update_note', { id: 3, delete: true })) === 'Deleted note #3.');
 check('a missing note says so', (await call('update_note', { id: 42, done: true })) === 'There is no note #42.');
+
+const pdf: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'pdf1' } });
+check('a PDF comes back as one text part with a link, no embedded file', pdf.content.length === 1 && pdf.content[0].type === 'text' && pdf.content[0].text.includes('https://example.test/file/TOKEN/invoice.pdf') && pdf.content[0].text.includes('15 minutes'));
+check('the link is made for that chat and message', linked[0] === `${ALI}|pdf1|invoice.pdf`);
+const txt: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'txt1' } });
+check('a text file still comes back inline', txt.content[1]?.type === 'resource' && txt.content[1].resource.text === 'hello' && linked.length === 1);
 await client.close();
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

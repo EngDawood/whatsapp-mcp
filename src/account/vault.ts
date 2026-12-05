@@ -185,3 +185,11 @@ export function wrapForToken(token: string, dek: Buffer): string {
 export function unwrapForToken(token: string, wrapped: string): Buffer | null {
   try { return openBytes(hmac(Buffer.from(token), 'token-key'), Buffer.from(wrapped, 'base64'), 'session'); } catch { return null; }
 }
+
+/** Seal anything else a token carries (a file link's chat and message id), so the stored copy says nothing without the token. */
+export function sealForToken(token: string, plain: Buffer, aad: string): string {
+  return sealBytes(hmac(Buffer.from(token), 'token-key'), plain, aad).toString('base64');
+}
+export function openForToken(token: string, sealed: string, aad: string): Buffer | null {
+  try { return openBytes(hmac(Buffer.from(token), 'token-key'), Buffer.from(sealed, 'base64'), aad); } catch { return null; }
+}
