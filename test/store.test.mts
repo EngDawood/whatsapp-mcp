@@ -467,8 +467,10 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   check('get_messages marks it as media', (ms.getMessages({ chat: NOA, limit: 5 }) as any[])[0].media === true);
   check('no media ref for a message that does not exist', ms.media(NOA, 'nope') === null);
 
+  check('a voice note not yet transcribed says so to the chat viewer', !(ms.getMessages({ chat: NOA, limit: 5 }) as any[])[0].transcribed);
   ms.setTranscript(NOA, 'v1', 'meet me at the bakery on Herzl street');
   check('a transcript is kept', ms.media(NOA, 'v1')?.transcript === 'meet me at the bakery on Herzl street');
+  check('and the message is marked transcribed, so the button goes away', (ms.getMessages({ chat: NOA, limit: 5 }) as any[])[0].transcribed === true);
   check('and shows after the label', (ms.getMessages({ chat: NOA, limit: 5 }) as any[])[0].body === '[voice note 7s] transcript: meet me at the bakery on Herzl street');
   const found = ms.search({ queries: ['bakery'], limit: 5 }).hits[0];
   check('search finds words in a transcript', found.length === 1 && found[0].media === true, found);

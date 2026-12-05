@@ -81,9 +81,10 @@
 	"vars": {
 		"TIMEZONE": "Asia/Riyadh",
 		"DEFAULT_COUNTRY_CODE": "966",
-		// Voice notes go to Groq's Whisper large-v3 through the account's `default` AI Gateway, which holds the Groq
-		// key (Provider Keys). Needs the secret AI_GATEWAY_TOKEN; without it, or if Groq fails, Workers AI is used.
-		"TRANSCRIBE_MODEL": "groq/whisper-large-v3"
+		// Voice notes, only when asked: Groq's Whisper large-v3, then Mistral's Voxtral if Groq fails, both through the
+		// account's `default` AI Gateway, which holds their keys (Provider Keys). Workers AI always ends the list.
+		// Needs the secret AI_GATEWAY_TOKEN; without it, only Workers AI runs.
+		"TRANSCRIBE_MODEL": "groq/whisper-large-v3,mistral/voxtral-mini-latest"
 	},
 	// There is no daily pull: messages are encrypted with a key that exists only while someone is signed in,
 	// so syncing happens when an agent asks (see "Things to know" in the README).
@@ -110,7 +111,8 @@
 	// Optional: voice note transcription (the transcribe_audio tool) with Workers AI, billed to your account:
 	//   "ai": { "binding": "AI" },
 	//   The default model is Whisper large-v3-turbo. Another one: "vars": { "TRANSCRIBE_MODEL": "@cf/openai/whisper" }
-	//   Or Groq through AI Gateway: "TRANSCRIBE_MODEL": "groq/whisper-large-v3", a Groq key on the gateway (Provider Keys),
+	//   Or outside providers through AI Gateway, tried in order before Workers AI:
+	//   "TRANSCRIBE_MODEL": "groq/whisper-large-v3,mistral/voxtral-mini-latest", their keys on the gateway (Provider Keys),
 	//   `npx wrangler secret put AI_GATEWAY_TOKEN` (a token with AI Gateway Run), and "AI_GATEWAY_ID" if not `default`.
 	//
 	// Optional: "vars": { "TIMEZONE": "Europe/Lisbon", "OPERATOR_NAME": "Your name", "CONTACT_X": "yourhandle", "DEFAULT_COUNTRY_CODE": "351" }

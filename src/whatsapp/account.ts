@@ -341,7 +341,7 @@ export class Account extends RpcTarget {
       try {
         const env = this.host.env;
         const t = await transcribe(ai, got.bytes, { mime: got.ref.mime, model: env.TRANSCRIBE_MODEL, gatewayId: env.AI_GATEWAY_ID, gatewayToken: env.AI_GATEWAY_TOKEN });
-        if (t.fellBack) this.host.note(`transcribe: groq failed (${t.fellBack}), used workers ai`);
+        if (t.failed.length) this.host.note(`transcribe: ${t.failed.join('; ')}; used ${t.by}`.slice(0, 300));
         const text = t.text || '[no speech]';
         this.store.setTranscript(chat, id, text);
         return { id, ok: true, text };

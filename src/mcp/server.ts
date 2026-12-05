@@ -10,7 +10,7 @@ import { addDays, zoneMidnight, zoneToday } from '../history/zone.js';
 import { History, FRESH, RELINK_HINT, type Resolution } from '../history/history.js';
 import type { Note, Store } from '../store/store.js';
 import { isPlaceholder, numberLabel } from '../store/names.js';
-import { groqModel } from '../whatsapp/transcribe.js';
+import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
 
 /** Search results are for skimming; a long broadcast shouldn't flood the context. get_messages has the full text. */
 const clip = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}... [+${s.length - n} chars]` : s);
@@ -53,6 +53,7 @@ const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats
 export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string) {
   const TZ = h.tz;
   const canTranscribe = Boolean(env.AI);
+  const outside = outsideProviders(env.TRANSCRIBE_MODEL);
   const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' });
   const when = (ts: number) => fmt.format(new Date(ts * 1000));
   const dayOf = (ts: number) => when(ts).slice(0, 10);
@@ -456,8 +457,8 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
           'Turn voice notes and audio messages in one chat into text. Take the ids from the "(media id: ...)" next to [voice note] or [audio] in get_messages ' +
           'or search_messages, and put every one you need from a chat in one call. A transcript is kept with its message, so asking again is free, and ' +
           'get_messages and search_messages show and find its words afterwards. ' +
-          (groqModel(env.TRANSCRIBE_MODEL)
-            ? 'Transcription runs on Groq through Cloudflare AI Gateway, falling back to a model at Cloudflare if Groq fails.'
+          (outside.length
+            ? `Transcription runs on ${outside.map((p) => PROVIDER_NAMES[p]).join(', then ')} through Cloudflare AI Gateway, falling back to a model at Cloudflare.`
             : 'Transcription runs on a speech model at Cloudflare, where this server runs.'),
         inputSchema: {
           chat: z.string().describe('Chat jid, or a name that matches one chat'),
