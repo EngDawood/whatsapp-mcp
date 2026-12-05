@@ -29,8 +29,12 @@ export interface Env extends AuthEnv {
   DEFAULT_COUNTRY_CODE?: string;
   /** Workers AI. Turns on transcribe_audio, which runs voice notes through a speech model on Cloudflare. Optional. */
   AI?: Ai;
-  /** Workers AI model for transcription. Optional; see DEFAULT_TRANSCRIBE_MODEL in transcribe.ts. */
+  /** Model for transcription: a Workers AI one (`@cf/...`) or `groq/<model>` through AI Gateway. Optional; see transcribe.ts. */
   TRANSCRIBE_MODEL?: string;
+  /** AI Gateway that carries `groq/...` transcription. Optional; `default` when unset. */
+  AI_GATEWAY_ID?: string;
+  /** Secret: Cloudflare token with AI Gateway Run, for `groq/...` transcription. The Groq key itself is stored on the gateway. */
+  AI_GATEWAY_TOKEN?: string;
 }
 
 /** What an agent's token carries: who, and the key that opens their data. Encrypted by the OAuth library under the token. */

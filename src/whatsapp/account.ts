@@ -339,7 +339,10 @@ export class Account extends RpcTarget {
       const got = await this.mediaBytes(chat, id, MAX_AUDIO_BYTES);
       if (!got.ok) return { id, ok: false, text: got.error };
       try {
-        const text = (await transcribe(ai, got.bytes, { mime: got.ref.mime, model: this.host.env.TRANSCRIBE_MODEL })) || '[no speech]';
+        const env = this.host.env;
+        const t = await transcribe(ai, got.bytes, { mime: got.ref.mime, model: env.TRANSCRIBE_MODEL, gatewayId: env.AI_GATEWAY_ID, gatewayToken: env.AI_GATEWAY_TOKEN });
+        if (t.fellBack) this.host.note(`transcribe: groq failed (${t.fellBack}), used workers ai`);
+        const text = t.text || '[no speech]';
         this.store.setTranscript(chat, id, text);
         return { id, ok: true, text };
       } catch (e: any) {

@@ -6,9 +6,15 @@ import { esc, page, xLink } from './ui.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
 
-export function privacyPage(operator?: string, hosted = false, contact?: string) {
-  return page('Privacy policy', hosted ? hostedPolicy(operator, contact) : ownPolicy(operator, contact));
+/** groq: voice notes are transcribed by Groq (TRANSCRIBE_MODEL=groq/...), not only on Cloudflare. */
+export function privacyPage(operator?: string, hosted = false, contact?: string, groq = false) {
+  return page('Privacy policy', hosted ? hostedPolicy(operator, contact, groq) : ownPolicy(operator, contact, groq));
 }
+
+/** Where a voice note's audio goes when an agent asks for a transcript. */
+const speech = (groq: boolean, own: boolean) => groq
+  ? `the audio goes to Groq, a speech-to-text provider outside Cloudflare, through Cloudflare's AI Gateway${own ? ' in the owner\'s own account' : ''}, which is set not to log it. Groq's own terms cover what it does with the audio. If Groq fails, the audio goes to a speech model that Cloudflare runs (Workers AI) instead`
+  : `the audio goes to a speech model that Cloudflare runs (Workers AI${own ? ', in the owner\'s own account' : ''})`;
 
 /** Both versions say the same thing about encryption, because it is the same code. */
 const encryption = (hosted: boolean) => hosted ? `<p><strong>Encryption.</strong> Messages, chat and contact names and the WhatsApp session keys are encrypted before they are stored. The key comes from the login service when you sign in with Google, the same key every time. It is never stored next to your messages; only a copy locked by it is. Timestamps, message types, which side sent each message, roughly how long it is, and scrambled stand-ins for chat and contact ids stay readable, so the database can sort and group. Someone with database access could see how many chats you have, how active they are and when, but not who they were with or what they said.</p>
@@ -17,10 +23,10 @@ const encryption = (hosted: boolean) => hosted ? `<p><strong>Encryption.</strong
 <p>This is encryption at rest, not end-to-end. While you or an agent you connected is making a request, the server holds your key in memory and works with your messages in plain text. Someone who controls the server's code could change it to capture passwords. The code is open source so it can be checked.</p>
 <p><strong>If you lose your password, your stored messages cannot be recovered</strong> by anyone. You can start again by linking WhatsApp again, and you get whatever history WhatsApp sends.</p>`;
 
-function ownPolicy(operator?: string, contact?: string) {
+function ownPolicy(operator?: string, contact?: string, groq = false) {
   return `
 <h1>Privacy policy</h1>
-<p class="muted">Last updated November 9, 2026</p>
+<p class="muted">Last updated December 5, 2026</p>
 
 <p>Short version: this server reads one person's WhatsApp messages and shows them only to that person's own AI agent. Nothing is sold, shared or used for advertising.</p>
 
@@ -33,7 +39,7 @@ function ownPolicy(operator?: string, contact?: string) {
 
 <h2>What it keeps</h2>
 <p>Message text, chat and contact names, names the owner or their agent saved for phone numbers, and the WhatsApp session credentials. All of it lives in a database inside the owner's own Cloudflare account. This software stores nothing anywhere else.</p>
-<p><strong>Photos, voice notes and documents</strong> are not kept as files. The server keeps, with each message, what it needs to fetch the file from WhatsApp, and fetches it only when the owner's agent asks, passing it to the agent without storing it. When the agent asks for a voice note to be transcribed, the audio goes to a speech model that Cloudflare runs (Workers AI, in the owner's own account), and the transcript is kept with the message.</p>
+<p><strong>Photos, voice notes and documents</strong> are not kept as files. The server keeps, with each message, what it needs to fetch the file from WhatsApp, and fetches it only when the owner's agent asks, passing it to the agent without storing it. When the agent asks for a voice note to be transcribed, ${speech(groq, true)}, and the transcript is kept with the message.</p>
 ${encryption(false)}
 
 <h2>Who can see it</h2>
@@ -53,10 +59,10 @@ ${encryption(false)}
 <p><a href="/">Back</a></p>`;
 }
 
-function hostedPolicy(operator?: string, contact?: string) {
+function hostedPolicy(operator?: string, contact?: string, groq = false) {
   return `
 <h1>Privacy policy</h1>
-<p class="muted">Last updated November 9, 2026</p>
+<p class="muted">Last updated December 5, 2026</p>
 
 <p>Short version: this service stores your WhatsApp messages encrypted, and shows them only to you and the AI agents you connect. Nothing is sold, shared or used for advertising. The operator could technically read them and does not.</p>
 
@@ -71,7 +77,7 @@ function hostedPolicy(operator?: string, contact?: string) {
 
 <h2>What it keeps</h2>
 <p>Message text, chat and contact names, names you or your agent saved for phone numbers, and the WhatsApp session credentials. They are stored in a database at Cloudflare, one per user, kept apart from everyone else's. If a history is larger than the service takes, it is not kept: what arrived is deleted when the limit is reached and your phone is unlinked.</p>
-<p><strong>Photos, voice notes and documents</strong> are not kept as files. The service keeps, encrypted with each message, what it needs to fetch the file from WhatsApp, and fetches it only when your agent asks, passing it to the agent without storing it. When your agent asks for a voice note to be transcribed, the audio goes to a speech model that Cloudflare runs (Workers AI), the same company that hosts the service, and the transcript is kept, encrypted, with the message.</p>
+<p><strong>Photos, voice notes and documents</strong> are not kept as files. The service keeps, encrypted with each message, what it needs to fetch the file from WhatsApp, and fetches it only when your agent asks, passing it to the agent without storing it. When your agent asks for a voice note to be transcribed, ${groq ? speech(true, false) : 'the audio goes to a speech model that Cloudflare runs (Workers AI), the same company that hosts the service'}, and the transcript is kept, encrypted, with the message.</p>
 ${encryption(true)}
 
 <h2>Who can see it</h2>
