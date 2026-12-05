@@ -305,6 +305,19 @@ export class Account extends RpcTarget {
     };
   }
 
+  /**
+   * What a message's file is, from what the message said about it, without downloading it: so get_media can hand out
+   * a link and the file is fetched from WhatsApp once, when the link is opened.
+   */
+  mediaInfo(chat: string, id: string): { ok: true; kind: MediaKind; mime: string; name?: string; len?: number } | { ok: false; error: string } {
+    const m = this.store.media(chat, id);
+    if (!m) return { ok: false, error: 'there is no message with that id in that chat' };
+    const ref = m.ref;
+    if (!ref) return { ok: false, error: 'that message has no file this server can fetch. Files from before this server kept download keys come back after a relink (stored messages are kept)' };
+    if (ref.len && ref.len > MEDIA_MAX_BYTES) return { ok: false, error: `the file is ${(ref.len / 1024 / 1024).toFixed(1)} MB, over the ${MEDIA_MAX_BYTES / 1024 / 1024} MB limit` };
+    return { ok: true, kind: ref.k, mime: ref.mime ?? 'application/octet-stream', ...(ref.name ? { name: ref.name } : {}), ...(ref.len ? { len: ref.len } : {}) };
+  }
+
   private async mediaBytes(chat: string, id: string, maxBytes = MEDIA_MAX_BYTES): Promise<{ ok: true; ref: MediaRef; bytes: Uint8Array; reuploaded: boolean } | { ok: false; error: string }> {
     const m = this.store.media(chat, id);
     if (!m) return { ok: false, error: 'there is no message with that id in that chat' };

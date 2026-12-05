@@ -16,7 +16,7 @@
  * stores nothing that can open a user's data on its own.
  */
 import { createHash } from 'node:crypto';
-import { createAccount, KEY_STRETCH, newToken, openAccount, tokenId, unwrapForToken, wrapForToken } from './vault.js';
+import { createAccount, KEY_STRETCH, newToken, openAccount, openForToken, sealForToken, tokenId, unwrapForToken, wrapForToken } from './vault.js';
 import type { AccountRecord } from './vault.js';
 import type { WhatsAppStore } from '../whatsapp/whatsapp-do.js';
 import type { Registry } from './registry.js';
@@ -194,6 +194,37 @@ export async function readSession(env: AuthEnv, token: string | undefined): Prom
   const { u, k } = JSON.parse(raw) as { u: string; k: string };
   const dek = unwrapForToken(token, k);
   return dek ? { userId: u, dek } : null;
+}
+
+// ---------- file links: one message's file, for a short while ----------
+
+const FILE_KEY = 'file:';
+/** How long a get_media link works. Long enough for an assistant to fetch it, short enough that a leaked link soon dies. */
+export const FILE_LINK_SECONDS = 15 * 60;
+
+/**
+ * A link to one message's file, for clients that can't take the file inside a tool result (a PDF in Claude, for one).
+ * Like a session, the token is the only thing that opens the stored copy of the key; the chat and message id are
+ * sealed under it too. Whoever holds the URL can download that one file until it expires.
+ */
+export async function mintFileLink(env: AuthEnv, who: Identity, file: { chat: string; id: string }, ttlSeconds = FILE_LINK_SECONDS): Promise<string> {
+  const { token, id } = newToken();
+  const f = sealForToken(token, Buffer.from(JSON.stringify(file)), 'file-link');
+  await env.OAUTH_KV.put(FILE_KEY + id, JSON.stringify({ u: who.userId, k: wrapForToken(token, who.dek), f, exp: Date.now() + ttlSeconds * 1000 }), { expirationTtl: Math.max(60, ttlSeconds) });
+  return token;
+}
+
+export async function readFileLink(env: AuthEnv, token: string): Promise<{ who: Identity; chat: string; id: string } | null> {
+  if (!token) return null;
+  const raw = await env.OAUTH_KV.get(FILE_KEY + tokenId(token));
+  if (!raw) return null;
+  const { u, k, f, exp } = JSON.parse(raw) as { u: string; k: string; f: string; exp: number };
+  if (Date.now() > exp) return null; // KV drops it a little after the TTL; the link stops at the TTL
+  const dek = unwrapForToken(token, k);
+  const file = openForToken(token, f, 'file-link');
+  if (!dek || !file) return null;
+  const { chat, id } = JSON.parse(file.toString('utf8')) as { chat: string; id: string };
+  return { who: { userId: u, dek }, chat, id };
 }
 
 // ---------- the browser ----------

@@ -13,8 +13,10 @@
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "0.7.0",
+    "@embedpdf/pdfium": "2.15.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@whiskeysockets/baileys": "7.0.2",
+    "fast-png": "8.0.0",
     "qrcode-generator": "^2.0.4",
     "zod": "^4.4.3"
   },

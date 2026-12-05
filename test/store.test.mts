@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { initSchema, isLegacy, matches, migrateLegacy, parseQuery, Store } from '../src/store/store.ts';
 import { core, fold } from '../src/store/search-index.ts';
 import { sqliteAuthState } from '../src/whatsapp/auth-state.ts';
-import { decryptMedia } from '../src/whatsapp/media.ts';
+import { decryptMedia, mediaUrl } from '../src/whatsapp/media.ts';
 import { limitsOf, verdict } from '../src/account/limits.ts';
 import { addDays, zoneMidnight, zoneToday } from '../src/history/zone.ts';
 import { createAccount, KDF_ITERATIONS, KEY_STRETCH, newToken, PBKDF2_PASS, openAccount, rewrap, tokenId, unwrapForToken, Vault, wrapForToken } from '../src/account/vault.ts';
@@ -540,6 +540,12 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   check('the wrong media type does not', (await decryptMedia(file, mediaKey, 'image')) === null);
   const bad = Buffer.from(file); bad[5] ^= 1;
   check('a tampered file is refused', (await decryptMedia(bad, mediaKey, 'audio')) === null);
+  // a crafted message must not point the Worker anywhere but WhatsApp's file servers
+  check('a direct path goes to mmg.whatsapp.net', mediaUrl({ path: '/v/t62.7119-24/1.enc?ccb=11' })?.hostname === 'mmg.whatsapp.net');
+  check('a path that changes the host is refused', mediaUrl({ path: '@evil.example/x' }) === null && mediaUrl({ path: '.evil.example/x' }) === null && mediaUrl({ path: '//evil.example/x' }) === null);
+  check('a url on a WhatsApp host is fine', mediaUrl({ url: 'https://mmg.whatsapp.net/d/f/abc.enc' })?.hostname === 'mmg.whatsapp.net');
+  check('a url elsewhere, or not https, is refused', mediaUrl({ url: 'https://evil.example/x' }) === null && mediaUrl({ url: 'https://whatsapp.net.evil.example/x' }) === null
+    && mediaUrl({ url: 'http://mmg.whatsapp.net/x' }) === null && mediaUrl({ url: 'https://u:p@mmg.whatsapp.net/x' }) === null && mediaUrl({}) === null);
 }
 
 // ---------- Arabic search ----------

@@ -19,10 +19,37 @@ import { noteSeats, seatsFull } from './seats.js';
 import { browserIdentity, pinOk } from './guard.js';
 import {
   accountStub, signupLimitOf, COOKIE_SECONDS, isSingleUser, mintSession, NOT_SET_UP, seatRegistry, serverMode, PAGE_SECONDS, peekPending, sessionCookie,
-  loginServiceUrl, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending,
+  loginServiceUrl, readFileLink, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending,
   type Identity,
 } from '../account/auth.js';
+import { connect } from '../history/connect.js';
+import { safeName } from '../mcp/server.js';
 import type { Env } from '../index.js';
+
+/** Types a get_media link sends as themselves, so whoever fetches it knows a PDF is a PDF. Anything else is a plain download. */
+const LINK_TYPES = /^(application\/(pdf|msword|vnd\.ms-(excel|powerpoint)|vnd\.openxmlformats-officedocument\.[\w.-]+)|image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/[\w.+-]+)$/;
+
+/** One message's file, behind a link get_media made. The token in the path is the whole permission; it expires on its own. */
+async function fileByLink(env: Env, token: string): Promise<Response> {
+  const nope = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  const link = await readFileLink(env, token);
+  if (!link) return nope(404, 'This link has expired. Ask for the file again.');
+  const { account } = await connect(env, link.who);
+  const r = await account.fetchMedia(link.chat, link.id);
+  if (!r.ok) return nope(404, `Could not get that file: ${r.error}.`);
+  const mime = r.mime.split(';')[0].trim().toLowerCase();
+  return new Response(Buffer.from(r.data, 'base64'), {
+    headers: {
+      'content-type': LINK_TYPES.test(mime) ? mime : 'application/octet-stream',
+      'content-disposition': `attachment; filename="${safeName(r.name ?? r.kind)}"`,
+      'content-security-policy': "default-src 'none'; sandbox",
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'x-robots-tag': 'noindex',
+      'cache-control': 'private, no-store',
+    },
+  });
+}
 
 const LOGIN_COOKIE = 'wa_login';
 const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
@@ -136,6 +163,9 @@ export const ownerHandler = {
       return res;
     }
     if (path.startsWith('/api/')) return chatsApi(request, env, url);
+    if (path.startsWith('/file/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      try { return await fileByLink(env, path.split('/')[2] ?? ''); } catch { return new Response('Could not get that file.', { status: 500, headers: { 'cache-control': 'no-store' } }); }
+    }
 
     if (path.startsWith('/pair/')) return pairApi(request, env, path);
 

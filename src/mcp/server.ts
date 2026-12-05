@@ -11,6 +11,8 @@ import { History, FRESH, RELINK_HINT, type Resolution } from '../history/history
 import type { Note, Store } from '../store/store.js';
 import { isPlaceholder, numberLabel } from '../store/names.js';
 import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
+import { FILE_LINK_SECONDS, mintFileLink } from '../account/auth.js';
+import { PDF_PAGES, renderPdfPages, type PdfPages } from '../whatsapp/pdf-pages.js';
 
 /** Search results are for skimming; a long broadcast shouldn't flood the context. get_messages has the full text. */
 const clip = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}... [+${s.length - n} chars]` : s);
@@ -35,14 +37,19 @@ const hitTag = (r: Record<string, any>, chat: string) => (r.media ? mediaTag(r, 
 /** "(replying to ...)" for a message that quotes another, so an agent can follow a thread. */
 const replyTag = (r: Record<string, any>) => (r.reply_to ? ` (replying to "${r.reply_to.b || 'a message'}")` : '');
 const TEXTUAL = /^(text\/|application\/(json|xml|csv)\b)/;
+const FILE_LINK_MINUTES = FILE_LINK_SECONDS / 60;
+const EXT: Record<string, string> = { 'application/pdf': '.pdf', 'video/mp4': '.mp4', 'application/zip': '.zip' };
+const extOf = (mime: string) => EXT[mime] ?? '';
 
 const displayNumber = numberLabel;
+/** A file name safe for a URL path and a download header. */
+export const safeName = (name: string) => name.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
 
 type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...a: A) => R | Promise<Awaited<R>> : never };
 /** What the owner can change on this server: notes, and names for numbers. Nothing here reaches WhatsApp. */
 export type Notebook = Async<Pick<Store, 'addNote' | 'updateNote' | 'deleteNote' | 'setCustomNames'>>;
 /** The live account: media, transcripts, the link and pulls. */
-export type AccountOps = Async<Pick<Account, 'fetchMedia' | 'transcribeAudio' | 'linkInfo' | 'logout' | 'pull'>>;
+export type AccountOps = Async<Pick<Account, 'fetchMedia' | 'mediaInfo' | 'transcribeAudio' | 'linkInfo' | 'logout' | 'pull'>>;
 
 /** Why a chat reference didn't resolve, for an agent to act on. */
 const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats.') =>
@@ -50,7 +57,14 @@ const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats
     ? `No chat matches "${r.ref}". ${hint} ${NAME_HINT}`
     : `"${r.ref}" matches several chats, pick one by jid:\n` + r.matches.map((m) => `${m.name} | ${m.jid}`).join('\n');
 
-export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string) {
+/** Makes a short-lived download link for one message's file (see mintFileLink in account/auth.ts). */
+export type FileLinks = (chat: string, id: string, name: string) => Promise<string>;
+/** The first pages of a PDF as PNG pictures (see whatsapp/pdf-pages.ts). */
+export type RenderPdf = (bytes: Uint8Array) => Promise<PdfPages>;
+/** What get_media does with files a chat app won't take inline. Without either, they come back embedded. */
+export interface MediaOut { fileLink?: FileLinks; renderPdf?: RenderPdf }
+
+export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string, { fileLink, renderPdf }: MediaOut = {}) {
   const TZ = h.tz;
   const canTranscribe = Boolean(env.AI);
   const outside = outsideProviders(env.TRANSCRIBE_MODEL);
@@ -425,7 +439,9 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       description:
         'Fetch the file behind a photo, sticker, voice note, audio, video or document. Take `message_id` from the "(media id: ...)" in get_messages or ' +
         'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, audio as audio, ' +
-        'text documents as text, and other files (PDFs, videos) as an embedded file. Files over 10 MB are refused. ' +
+        `text documents as text. A PDF comes back with its first ${PDF_PAGES} pages as pictures to read, plus a download link. ` +
+        `Other files (Word and Excel files, videos) come back as a private download link that works for ` +
+        `${FILE_LINK_MINUTES} minutes: fetch that URL to read the file, or hand it to the user. Files over 10 MB are refused. ` +
         "WhatsApp keeps files for a few weeks; for older ones the phone is asked to upload the file again, which only works while it is online and still has it." +
         (canTranscribe ? ' For what a voice note says, transcribe_audio is cheaper than fetching the audio.' : ''),
       inputSchema: {
@@ -437,15 +453,54 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
     async ({ chat, message_id }) => {
       const c = await oneChat(chat);
       if ('error' in c) return text(c.error);
+      const failed = (error: string) => ({ content: [{ type: 'text' as const, text: `Could not get that file: ${error}.` }], isError: true });
+      // Chat apps refuse files other than pictures, audio and text inside a tool result (Claude: "Resources of type
+      // 'application/pdf' are not currently supported"), and one refused part loses the whole answer. Those come back
+      // as a link instead, made from what the message says about the file: WhatsApp is asked for it once, when the
+      // link is opened, not here as well.
+      if (fileLink) {
+        const info = await acct.mediaInfo(c.jid, message_id);
+        if (!info.ok) return failed(info.error);
+        const mime = info.mime.split(';')[0].trim();
+        if (info.kind !== 'image' && info.kind !== 'sticker' && info.kind !== 'audio' && !TEXTUAL.test(mime)) {
+          const url = await fileLink(c.jid, message_id, info.name ?? `${info.kind}${extOf(mime)}`);
+          const head = `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${mime}${info.len ? `, ${Math.ceil(info.len / 1024)} KB` : ''}`;
+          const link = `Download link (works for ${FILE_LINK_MINUTES} minutes, for this one file): ${url}`;
+          // A PDF is usually a page or two (an invoice, a quote): its pages come back as pictures the assistant can
+          // read, drawn on this server, with the link for the whole file.
+          let why = '';
+          if (mime === 'application/pdf' && renderPdf) {
+            const r = await acct.fetchMedia(c.jid, message_id);
+            if (!r.ok) return failed(r.error);
+            const drawn = await renderPdf(Buffer.from(r.data, 'base64')).catch((e: any): PdfPages => ({ ok: false, error: `drawing it failed (${e?.message ?? e})` }));
+            if (drawn.ok) {
+              const shown = drawn.images.length;
+              const pages = drawn.pages === 1 ? '1 page, shown below as a picture' :
+                shown >= drawn.pages ? `${drawn.pages} pages, shown below as pictures` :
+                `${drawn.pages} pages; the first ${shown} are shown below as pictures, fetch the link for the rest`;
+              return { content: [
+                { type: 'text' as const, text: `${head}, ${pages}.\n${link}` },
+                ...drawn.images.map((png) => ({ type: 'image' as const, data: Buffer.from(png).toString('base64'), mimeType: 'image/png' })),
+              ] };
+            }
+            why = `The pages could not be shown as pictures: ${drawn.error}. `;
+          }
+          return text(
+            `${head}\n${link}\n${why}` +
+            `Fetch it to read the file, or give it to the user to open. The file is fetched from WhatsApp when the link is opened; ` +
+            `if WhatsApp no longer has it, the link answers with why (an old file needs the phone online).`,
+          );
+        }
+      }
       const r = await acct.fetchMedia(c.jid, message_id);
-      if (!r.ok) return { content: [{ type: 'text' as const, text: `Could not get that file: ${r.error}.` }], isError: true };
+      if (!r.ok) return failed(r.error);
       const mime = r.mime.split(';')[0].trim();
       const about = { type: 'text' as const, text: `${r.kind}${r.name ? ` "${r.name}"` : ''}, ${mime}, ${Math.ceil(r.size / 1024)} KB${r.reuploaded ? ' (uploaded again by the phone)' : ''}` };
       if (r.kind === 'image' || r.kind === 'sticker') return { content: [about, { type: 'image' as const, data: r.data, mimeType: mime }] };
       if (r.kind === 'audio') return { content: [about, { type: 'audio' as const, data: r.data, mimeType: mime }] };
       const uri = `whatsapp://media/${encodeURIComponent(c.jid)}/${encodeURIComponent(message_id)}`;
-      const resource = TEXTUAL.test(mime) ? { uri, mimeType: mime, text: Buffer.from(r.data, 'base64').toString('utf8') } : { uri, mimeType: mime, blob: r.data };
-      return { content: [about, { type: 'resource' as const, resource }] };
+      if (TEXTUAL.test(mime)) return { content: [about, { type: 'resource' as const, resource: { uri, mimeType: mime, text: Buffer.from(r.data, 'base64').toString('utf8') } }] };
+      return { content: [about, { type: 'resource' as const, resource: { uri, mimeType: mime, blob: r.data } }] };
     },
   );
 
@@ -607,7 +662,15 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const { account, store, history } = await connect(env, who);
-  const server = buildServer(history, store, account as unknown as AccountOps, env, new URL(request.url).origin);
+  const origin = new URL(request.url).origin;
+  const fileLink: FileLinks = async (chat, id, name) => {
+    const token = await mintFileLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, { chat, id });
+    // the name at the end is only for whoever saves the file; the token alone picks it
+    return `${origin}/file/${token}/${encodeURIComponent(safeName(name))}`;
+  };
+  // PDFium starts on the first PDF, not on every request
+  const renderPdf: RenderPdf = async (bytes) => renderPdfPages(bytes, (await import('../whatsapp/pdfium-wasm.js')).default);
+  const server = buildServer(history, store, account as unknown as AccountOps, env, origin, { fileLink, renderPdf });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);
