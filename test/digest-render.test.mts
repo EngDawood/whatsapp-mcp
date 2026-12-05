@@ -36,6 +36,9 @@ const h = new History(store, live, TZ, { countryCode: '966' });
 const files: Record<string, { kind: string; mime: string; name?: string; body: string }> = {
   pdf1: { kind: 'document', mime: 'application/pdf', name: 'invoice.pdf', body: '%PDF-1.4' },
   txt1: { kind: 'document', mime: 'text/plain; charset=utf-8', name: 'notes.txt', body: 'hello' },
+  doc1: { kind: 'document', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: 'quote.docx', body: 'PK' },
+  big1: { kind: 'document', mime: 'application/pdf', name: 'catalogue.pdf', body: '%PDF-long' },
+  bad1: { kind: 'document', mime: 'application/pdf', name: 'locked.pdf', body: '%PDF-locked' },
 };
 const fetched: string[] = [];
 const acct = {
@@ -50,7 +53,14 @@ const acct = {
 } };
 const linked: string[] = [];
 const fileLink = async (chat: string, id: string, name: string) => { linked.push(`${chat}|${id}|${name}`); return `https://example.test/file/TOKEN/${name}`; };
-const server = buildServer(h, store, acct as any, {} as any, 'https://example.test', fileLink);
+// stands in for PDFium: page count from the file, one tiny picture per page shown
+const renderPdf = async (bytes: Uint8Array) => {
+  const body = Buffer.from(bytes).toString();
+  if (body === '%PDF-locked') return { ok: false as const, error: 'the PDF is password-protected' };
+  const pages = body === '%PDF-long' ? 7 : 2;
+  return { ok: true as const, pages, images: Array.from({ length: Math.min(pages, 3) }, (_, i) => new Uint8Array([i])) };
+};
+const server = buildServer(h, store, acct as any, {} as any, 'https://example.test', { fileLink, renderPdf });
 const [a, b] = InMemoryTransport.createLinkedPair();
 await server.connect(a);
 const client = new Client({ name: 't', version: '0' });
@@ -83,13 +93,21 @@ check('clear a reminder, then delete', (await call('update_note', { id: 3, remin
 check('a missing note says so', (await call('update_note', { id: 42, done: true })) === 'There is no note #42.');
 
 const pdf: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'pdf1' } });
-check('a PDF comes back as one text part with a link, no embedded file', pdf.content.length === 1 && pdf.content[0].type === 'text' && pdf.content[0].text.includes('https://example.test/file/TOKEN/invoice.pdf') && pdf.content[0].text.includes('15 minutes'));
+check('a short PDF comes back as its pages in pictures, with the link', pdf.content.length === 3 && pdf.content[0].text.includes('2 pages, shown below as pictures')
+  && pdf.content[0].text.includes('https://example.test/file/TOKEN/invoice.pdf') && pdf.content.slice(1).every((c: any) => c.type === 'image' && c.mimeType === 'image/png'));
 check('the link is made for that chat and message', linked[0] === `${ALI}|pdf1|invoice.pdf`);
-check('making the link does not download the PDF', !fetched.includes('pdf1'));
+const long: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'big1' } });
+check('a long PDF shows three pages and says the rest is behind the link', long.content.length === 4 && long.content[0].text.includes('7 pages; the first 3 are shown'));
+const locked: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'bad1' } });
+check('a PDF that cannot be drawn falls back to the link, saying why', locked.content.length === 1 && locked.content[0].text.includes('password-protected') && locked.content[0].text.includes('/file/TOKEN/locked.pdf'));
+fetched.length = 0;
+const doc: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'doc1' } });
+check('a Word file is only a link, and making it downloads nothing', doc.content.length === 1 && doc.content[0].text.includes('/file/TOKEN/quote.docx') && fetched.length === 0);
 const missing: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'nope' } });
-check('a missing file is an error, with no link', missing.isError === true && missing.content[0].text.includes('no such file') && linked.length === 1);
+const before = linked.length;
+check('a missing file is an error, with no link', missing.isError === true && missing.content[0].text.includes('no such file') && linked.length === before);
 const txt: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'txt1' } });
-check('a text file still comes back inline', txt.content[1]?.type === 'resource' && txt.content[1].resource.text === 'hello' && linked.length === 1);
+check('a text file still comes back inline', txt.content[1]?.type === 'resource' && txt.content[1].resource.text === 'hello');
 await client.close();
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

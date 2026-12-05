@@ -12,6 +12,7 @@ import type { Note, Store } from '../store/store.js';
 import { isPlaceholder, numberLabel } from '../store/names.js';
 import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
 import { FILE_LINK_SECONDS, mintFileLink } from '../account/auth.js';
+import { PDF_PAGES, renderPdfPages, type PdfPages } from '../whatsapp/pdf-pages.js';
 
 /** Search results are for skimming; a long broadcast shouldn't flood the context. get_messages has the full text. */
 const clip = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}... [+${s.length - n} chars]` : s);
@@ -58,8 +59,12 @@ const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats
 
 /** Makes a short-lived download link for one message's file (see mintFileLink in account/auth.ts). */
 export type FileLinks = (chat: string, id: string, name: string) => Promise<string>;
+/** The first pages of a PDF as PNG pictures (see whatsapp/pdf-pages.ts). */
+export type RenderPdf = (bytes: Uint8Array) => Promise<PdfPages>;
+/** What get_media does with files a chat app won't take inline. Without either, they come back embedded. */
+export interface MediaOut { fileLink?: FileLinks; renderPdf?: RenderPdf }
 
-export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string, fileLink?: FileLinks) {
+export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string, { fileLink, renderPdf }: MediaOut = {}) {
   const TZ = h.tz;
   const canTranscribe = Boolean(env.AI);
   const outside = outsideProviders(env.TRANSCRIBE_MODEL);
@@ -434,7 +439,8 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       description:
         'Fetch the file behind a photo, sticker, voice note, audio, video or document. Take `message_id` from the "(media id: ...)" in get_messages or ' +
         'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, audio as audio, ' +
-        'text documents as text. Other files (PDFs, Word and Excel files, videos) come back as a private download link that works for ' +
+        `text documents as text. A PDF comes back with its first ${PDF_PAGES} pages as pictures to read, plus a download link. ` +
+        `Other files (Word and Excel files, videos) come back as a private download link that works for ` +
         `${FILE_LINK_MINUTES} minutes: fetch that URL to read the file, or hand it to the user. Files over 10 MB are refused. ` +
         "WhatsApp keeps files for a few weeks; for older ones the phone is asked to upload the file again, which only works while it is online and still has it." +
         (canTranscribe ? ' For what a voice note says, transcribe_audio is cheaper than fetching the audio.' : ''),
@@ -458,10 +464,29 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
         const mime = info.mime.split(';')[0].trim();
         if (info.kind !== 'image' && info.kind !== 'sticker' && info.kind !== 'audio' && !TEXTUAL.test(mime)) {
           const url = await fileLink(c.jid, message_id, info.name ?? `${info.kind}${extOf(mime)}`);
-          const size = info.len ? `, ${Math.ceil(info.len / 1024)} KB` : '';
+          const head = `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${mime}${info.len ? `, ${Math.ceil(info.len / 1024)} KB` : ''}`;
+          const link = `Download link (works for ${FILE_LINK_MINUTES} minutes, for this one file): ${url}`;
+          // A PDF is usually a page or two (an invoice, a quote): its pages come back as pictures the assistant can
+          // read, drawn on this server, with the link for the whole file.
+          let why = '';
+          if (mime === 'application/pdf' && renderPdf) {
+            const r = await acct.fetchMedia(c.jid, message_id);
+            if (!r.ok) return failed(r.error);
+            const drawn = await renderPdf(Buffer.from(r.data, 'base64')).catch((e: any): PdfPages => ({ ok: false, error: `drawing it failed (${e?.message ?? e})` }));
+            if (drawn.ok) {
+              const shown = drawn.images.length;
+              const pages = drawn.pages === 1 ? '1 page, shown below as a picture' :
+                shown >= drawn.pages ? `${drawn.pages} pages, shown below as pictures` :
+                `${drawn.pages} pages; the first ${shown} are shown below as pictures, fetch the link for the rest`;
+              return { content: [
+                { type: 'text' as const, text: `${head}, ${pages}.\n${link}` },
+                ...drawn.images.map((png) => ({ type: 'image' as const, data: Buffer.from(png).toString('base64'), mimeType: 'image/png' })),
+              ] };
+            }
+            why = `The pages could not be shown as pictures: ${drawn.error}. `;
+          }
           return text(
-            `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${mime}${size}\n` +
-            `Download link (works for ${FILE_LINK_MINUTES} minutes, for this one file): ${url}\n` +
+            `${head}\n${link}\n${why}` +
             `Fetch it to read the file, or give it to the user to open. The file is fetched from WhatsApp when the link is opened; ` +
             `if WhatsApp no longer has it, the link answers with why (an old file needs the phone online).`,
           );
@@ -643,7 +668,9 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
     // the name at the end is only for whoever saves the file; the token alone picks it
     return `${origin}/file/${token}/${encodeURIComponent(safeName(name))}`;
   };
-  const server = buildServer(history, store, account as unknown as AccountOps, env, origin, fileLink);
+  // PDFium starts on the first PDF, not on every request
+  const renderPdf: RenderPdf = async (bytes) => renderPdfPages(bytes, (await import('../whatsapp/pdfium-wasm.js')).default);
+  const server = buildServer(history, store, account as unknown as AccountOps, env, origin, { fileLink, renderPdf });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);
