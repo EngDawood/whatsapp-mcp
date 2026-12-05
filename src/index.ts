@@ -12,7 +12,9 @@ import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { WhatsAppStore } from './whatsapp/whatsapp-do.js';
 import { handleMcp } from './mcp/server.js';
 import { ownerHandler } from './web/routes.js';
-import { seatRegistry, serverMode, signupLimitOf, type AuthEnv } from './account/auth.js';
+import { accountStub, seatRegistry, serverMode, signupLimitOf, userIdFor, type AuthEnv } from './account/auth.js';
+import { notify } from './account/notify.js';
+import { healthAlert } from './whatsapp/health.js';
 
 export { WhatsAppStore };
 export { Registry } from './account/registry.js';
@@ -48,10 +50,17 @@ const oauth = new OAuthProvider({
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) => oauth.fetch(request, env, ctx),
   /**
-   * Once a day, write the seat and waitlist counts, and yesterday's signups and deletions, to the log, where the operator (or their agent, through
-   * Cloudflare's API) can read them without WA_PIN. Counts only.
+   * Once a day. Single user: check that WhatsApp is still reaching the server, and email the owner if not (see
+   * whatsapp/health.ts). Many users: write the seat and waitlist counts, and yesterday's signups and deletions, to
+   * the log, where the operator (or their agent, through Cloudflare's API) can read them without WA_PIN. Counts only.
    */
   async scheduled(_event: ScheduledController, env: Env) {
+    if (serverMode(env) === 'single') {
+      const alert = healthAlert(await accountStub(env, userIdFor(env)).health(), Date.now());
+      console.log(JSON.stringify({ health: alert ? alert.title : 'ok' }));
+      if (alert) await notify(env, alert.title, alert.body);
+      return;
+    }
     if (serverMode(env) !== 'multi') return;
     const registry = seatRegistry(env);
     const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
