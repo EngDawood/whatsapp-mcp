@@ -75,7 +75,7 @@ const js = String.raw`
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var app = $('app'), list = $('list'), msgs = $('msgs'), status = $('status'), q = $('q');
-  var state = { tab: 'chats', chats: [], chat: null, name: '', isGroup: false, oldest: null, loading: false };
+  var state = { tab: 'chats', chats: [], chat: null, name: '', isGroup: false, oldest: null, loading: false, transcribe: false };
   var MEDIA_FRESH_DAYS = 25; // WhatsApp keeps files a few weeks; older ones need the phone, so they load on request
 
   function h(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -172,6 +172,7 @@ const js = String.raw`
   function loadChats() {
     return api('/api/chats').then(function (j) {
       state.chats = j.chats;
+      state.transcribe = Boolean(j.transcribe);
       status.textContent = !j.paired ? 'WhatsApp is not linked. Stored messages are shown.'
         : j.lastFail && j.lastFail.reason === 'no_backlog_signal' ? 'WhatsApp stopped delivering new messages here (' + ago(j.lastFail.at) + '). Remove this device under Linked devices on your phone, then Unlink and scan again. Last good update ' + ago(j.lastPull) + '.'
         : j.lastFail ? 'Sync failed (' + j.lastFail.reason + ') ' + ago(j.lastFail.at) + '. Last good update ' + ago(j.lastPull) + '.'
@@ -241,6 +242,24 @@ const js = String.raw`
     var btn = h('button', 'load', label); btn.type = 'button';
     btn.onclick = function () { var el = show(); btn.replaceWith(el); if (kind === 'audio' && el.play) el.play().catch(function () {}); };
     box.appendChild(btn);
+    if (kind === 'audio' && state.transcribe && !m.transcribed) box.appendChild(transcribeButton(m, chat));
+  }
+
+  // a voice note to text on request; the text is kept with the message, so the button doesn't come back
+  function transcribeButton(m, chat) {
+    var btn = h('button', 'load', 'Transcribe'); btn.type = 'button';
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = 'Transcribing...';
+      api('/api/transcribe?chat=' + enc(chat) + '&id=' + enc(m.id), { method: 'POST' }).then(function (j) {
+        if (j.error) throw new Error(j.error);
+        m.transcribed = true;
+        var t = h('span', 'txt', 'transcript: ' + j.text); t.dir = 'auto';
+        btn.replaceWith(t);
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = 'Transcribe (failed, try again)'; btn.title = (e && e.message) || '';
+      });
+    };
+    return btn;
   }
 
   function bubble(m, hitId) {

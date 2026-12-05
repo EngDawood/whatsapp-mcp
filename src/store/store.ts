@@ -255,6 +255,8 @@ type MsgRow = { id: string; ts: number; from_me: number; sender: string | null; 
 export interface Msg {
   id: string; ts: number; from_me: number; sender: string; type: string; body: string; media: boolean;
   media_kind?: MediaKind; file_name?: string; reply_to?: Quote;
+  /** A voice note whose transcript is already in `body`. */
+  transcribed?: boolean;
 }
 
 export interface Activity {
@@ -610,7 +612,7 @@ export class Store extends RpcTarget {
   private toMsg(r: MsgRow, s: Snapshot): Msg {
     const blob = this.vault.open<MsgBlob>(r.data, MSG);
     const out: Msg = { id: r.id, ts: r.ts, from_me: r.from_me, sender: this.senderLabel(r, blob, s), type: r.type, body: blob.b, media: Boolean(blob.m) };
-    if (blob.m) { out.media_kind = blob.m.k; if (blob.m.name) out.file_name = blob.m.name; }
+    if (blob.m) { out.media_kind = blob.m.k; if (blob.m.name) out.file_name = blob.m.name; if (blob.t) out.transcribed = true; }
     if (blob.q) out.reply_to = blob.q;
     return out;
   }

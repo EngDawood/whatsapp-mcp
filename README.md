@@ -62,7 +62,10 @@ npx wrangler secret put WA_OWNER_PASSWORD
 # 3. Optional: 32+ random characters to turn on /debug.
 npx wrangler secret put WA_PIN
 
-# 4. Deploy.
+# 4. For Groq/Mistral transcription: a Cloudflare token with AI Gateway Run. Their keys go on the gateway's Provider Keys.
+npx wrangler secret put AI_GATEWAY_TOKEN
+
+# 5. Deploy.
 npm run deploy
 ```
 
@@ -97,7 +100,7 @@ Workers Paid is required: the first history import needs more CPU than the free 
 
 **Media is fetched when asked for, never stored.** Photos, voice notes, videos, documents and stickers appear as labels with a media id. `get_media` downloads the encrypted file from WhatsApp's CDN, decrypts it in memory and hands it to the assistant; only what it takes to fetch it again is kept. Files over 10 MB are refused. WhatsApp keeps files for a few weeks; after that the phone is asked to upload the file again, which works while it is online and still has it.
 
-**Voice notes can be transcribed.** `transcribe_audio` runs voice notes through Whisper (`@cf/openai/whisper-large-v3-turbo`, language detected automatically) on Workers AI, through the `AI` binding in `wrangler.jsonc`. The audio goes to Cloudflare's model and nowhere else, and only when an assistant asks. A transcript is kept sealed with its message, so `get_messages` shows it and `search_messages` finds its words; asking again is free. It costs about $0.0005 a minute of audio, billed to the Cloudflare account. `TRANSCRIBE_MODEL` names another model if needed.
+**Voice notes can be transcribed.** Only when asked: by an assistant with `transcribe_audio`, or with the **Transcribe** button under a voice note on the chats page. `TRANSCRIBE_MODEL` is a list tried in order; here it is `groq/whisper-large-v3,mistral/voxtral-mini-latest`, so Groq's Whisper large-v3 runs first, Mistral's Voxtral if Groq fails, and Workers AI (`@cf/openai/whisper-large-v3-turbo`) always ends the list. Groq and Mistral are reached through the account's `default` AI Gateway: the gateway adds the keys stored on it (Provider Keys), the Worker authenticates with the `AI_GATEWAY_TOKEN` secret, and each request is sent with `cf-aig-collect-log: false` so transcripts aren't kept in the gateway's logs. This means the audio leaves Cloudflare for Groq or Mistral; the privacy page names them whenever `TRANSCRIBE_MODEL` does. On a test note in Egyptian Arabic mixed with English medical terms, Groq's large-v3 was clearly more accurate than the turbo model on Workers AI, which also dropped a stretch of the note; Voxtral was close behind Groq. Without the token only Workers AI runs, and `/debug` records each step that failed. Without `TRANSCRIBE_MODEL` the audio stays on Cloudflare. A transcript is kept sealed with its message and is never redone, so `get_messages` and the chats page show it, `search_messages` finds its words, and asking again is free.
 
 **Reactions show up as replies.** A reaction appears at the time it was sent, as `[reacted 🙏 to "the message"]`. The owner's reaction counts as a reply; a customer's reaction is not a new message.
 
@@ -109,7 +112,7 @@ Workers Paid is required: the first history import needs more CPU than the free 
 
 ## Chat viewer
 
-`/chats` is a read-only, WhatsApp-style view of the stored history in the browser: the chat list, conversations with replies, inline photos and voice notes, search across every message, and a "Waiting on me" tab. It uses the dashboard sign-in, a 14-day cookie, so anyone holding that browser session can read the messages. Sign out on shared machines.
+`/chats` is a read-only, WhatsApp-style view of the stored history in the browser: the chat list, conversations with replies, inline photos and voice notes with a **Transcribe** button under each voice note not yet transcribed, search across every message, and a "Waiting on me" tab. Its only actions are "check WhatsApp now" and transcribing; nothing is sent to WhatsApp. It uses the dashboard sign-in, a 14-day cookie, so anyone holding that browser session can read the messages. Sign out on shared machines.
 
 ## Tools
 
@@ -185,7 +188,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/whatsapp/account.ts` | The open `Account`: Baileys sessions (`runSession`, `pull`, `pullIfStale`, pairing), media, transcripts, logout. |
 | `src/whatsapp/translate.ts` | WhatsApp's wire format to plain events (message, reaction, edit, delete), media refs, quoted replies. Pure. New message kinds go here. |
 | `src/whatsapp/auth-state.ts` | Baileys auth state on the Durable Object's SQLite, sealed. |
-| `src/whatsapp/media.ts`, `transcribe.ts` | Download and decrypt files from WhatsApp's CDN; voice notes to text on Workers AI. |
+| `src/whatsapp/media.ts`, `transcribe.ts` | Download and decrypt files from WhatsApp's CDN; voice notes to text: Groq, then Mistral, through AI Gateway, then Workers AI. |
 | `src/whatsapp/health.ts` | The daily health check's verdict from the keyless pull state. Pure. |
 | `src/whatsapp/phone.ts` | Phone numbers in any format to WhatsApp jids. |
 | `src/store/store.ts` | Schema, applying events, every query, search, notes, `unanswered` and `digest`, the legacy migration. |
@@ -268,7 +271,9 @@ Durable Object SQLite bills rows read and written, and a write costs about a tho
 | `DEFAULT_COUNTRY_CODE` | var | `966`. For numbers saved without a country code. |
 | `AI` | Workers AI binding | Set. Turns on `transcribe_audio`. |
 | `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | `send_email` binding and vars, optional | Email for the daily health check. Needs Email Routing on the sending domain and `ALERT_TO` verified there. Without them the check only logs. |
-| `TRANSCRIBE_MODEL` | var, optional | Unset, so `@cf/openai/whisper-large-v3-turbo`. |
+| `TRANSCRIBE_MODEL` | var, optional | `groq/whisper-large-v3,mistral/voxtral-mini-latest`: tried in order through AI Gateway, then Workers AI. A `@cf/...` id, or unset (`@cf/openai/whisper-large-v3-turbo`), keeps audio on Workers AI. |
+| `AI_GATEWAY_TOKEN` | secret, optional | Cloudflare token with AI Gateway Run, for `groq/...` and `mistral/...` transcription. The provider keys live on the gateway, not here. |
+| `AI_GATEWAY_ID` | var, optional | Unset, so `default`. The gateway that holds the Groq and Mistral keys. |
 | `OAUTH_KV` | KV binding | Namespace named `WA_OAUTH_KV`; the binding name can't change because the OAuth library reads `env.OAUTH_KV`. |
 | `WA` | Durable Object | `WhatsAppStore`, one instance named `owner`. |
 | `REGISTRY` | Durable Object | `Registry`, upstream's seat counter; bound but unused here. |

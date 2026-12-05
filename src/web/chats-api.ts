@@ -1,5 +1,5 @@
 /**
- * The calls behind the chat viewer (/chats). Reads only, plus "check WhatsApp now". A web adapter over the History
+ * The calls behind the chat viewer (/chats). Reads only, plus "check WhatsApp now" and "transcribe this voice note". A web adapter over the History
  * reader: the read rules (which chat, how far back, paging, when to pull) are the reader's, the JSON shape is ours.
  * Every response is for the signed-in person alone.
  */
@@ -24,7 +24,7 @@ export async function chatsApi(request: Request, env: Env, url: URL): Promise<Re
     switch (url.pathname) {
       case '/api/chats': {
         const [chats, paired, lastPull] = await Promise.all([h.chatList(arg('q') || undefined, int('limit', 1000, 5000)), h.isPaired(), h.lastPull()]);
-        return json({ chats, paired, lastPull, lastFail: (await account.linkInfo()).lastFail });
+        return json({ chats, paired, lastPull, lastFail: (await account.linkInfo()).lastFail, transcribe: Boolean(env.AI) });
       }
       case '/api/messages': {
         if (!arg('chat')) return json({ error: 'chat is required' }, 400);
@@ -48,6 +48,13 @@ export async function chatsApi(request: Request, env: Env, url: URL): Promise<Re
         if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
         const r = await h.refresh(FRESH.button);
         return json({ added: r.added, paired: r.linked, ...(r.error ? { error: r.error } : {}) });
+      }
+      case '/api/transcribe': {
+        // a voice note to text, on the button under it; the transcript is kept with the message like the agent's
+        if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+        if (!arg('chat') || !arg('id')) return json({ error: 'chat and id are required' }, 400);
+        const [r] = await account.transcribeAudio(arg('chat'), [arg('id')]);
+        return r.ok ? json({ text: r.text }) : json({ error: r.text }, 422);
       }
       case '/api/media': {
         const r = await account.fetchMedia(arg('chat'), arg('id'));

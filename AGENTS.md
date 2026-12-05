@@ -9,11 +9,12 @@ Hold these on every change:
 - **Read-only to WhatsApp.** Tools read, search and keep notes on this server. Sending, marking read and editing on WhatsApp stay out; the session runs with `markOnlineOnConnect: false` so the phone keeps notifying.
 - **Single-user mode.** Sign-in is the `WA_OWNER_PASSWORD` secret; `OPEN_SIGNUP` stays unset, so the finereli login service is never used.
 - **Everything the owner owns is sealed** with the account key (`Vault`): message text, names, notes. A new table that holds user content stores a keyed hash (`vault.pid`) for anything it indexes and a sealed blob for the rest, with its own AAD letter (see the constants at the top of `src/store/store.ts`).
+- **Audio leaves Cloudflare only by choice, and only when asked.** Voice notes are transcribed on request (the tool or the chats page button), never on arrival. `TRANSCRIBE_MODEL` lists `groq/...` and `mistral/...` steps tried in order through AI Gateway with logging off per request, then Workers AI; the privacy page and the `transcribe_audio` description name the providers from that setting. A new outside provider is added in `GATEWAY_PATHS` and `PROVIDER_NAMES` in `src/whatsapp/transcribe.ts`.
 - **Logs carry counts and timings only.** Message content, names and numbers stay out of `console.log` and the `/debug` events.
 
 ## Names that look renamable but aren't
 
-- Secrets are `WA_OWNER_PASSWORD` and `WA_PIN` (upstream: `OWNER_PASSWORD`, `PIN`).
+- Secrets are `WA_OWNER_PASSWORD` and `WA_PIN` (upstream: `OWNER_PASSWORD`, `PIN`), plus `AI_GATEWAY_TOKEN` for Groq/Mistral transcription (the provider keys are stored on the AI Gateway, not in the Worker).
 - The KV namespace is named `WA_OAUTH_KV` in the account, but its **binding** stays `OAUTH_KV`: `@cloudflare/workers-oauth-provider` reads `env.OAUTH_KV` and has no option to change it.
 - `wrangler.jsonc` is this deployment's real config (KV id, `TIMEZONE=Asia/Riyadh`, `DEFAULT_COUNTRY_CODE=966`) and is committed; there is no `wrangler.local.jsonc`.
 
