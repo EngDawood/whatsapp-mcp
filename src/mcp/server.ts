@@ -48,7 +48,7 @@ type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...
 /** What the owner can change on this server: notes, and names for numbers. Nothing here reaches WhatsApp. */
 export type Notebook = Async<Pick<Store, 'addNote' | 'updateNote' | 'deleteNote' | 'setCustomNames'>>;
 /** The live account: media, transcripts, the link and pulls. */
-export type AccountOps = Async<Pick<Account, 'fetchMedia' | 'transcribeAudio' | 'linkInfo' | 'logout' | 'pull'>>;
+export type AccountOps = Async<Pick<Account, 'fetchMedia' | 'mediaInfo' | 'transcribeAudio' | 'linkInfo' | 'logout' | 'pull'>>;
 
 /** Why a chat reference didn't resolve, for an agent to act on. */
 const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats.') =>
@@ -447,20 +447,34 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
     async ({ chat, message_id }) => {
       const c = await oneChat(chat);
       if ('error' in c) return text(c.error);
+      const failed = (error: string) => ({ content: [{ type: 'text' as const, text: `Could not get that file: ${error}.` }], isError: true });
+      // Chat apps refuse files other than pictures, audio and text inside a tool result (Claude: "Resources of type
+      // 'application/pdf' are not currently supported"), and one refused part loses the whole answer. Those come back
+      // as a link instead, made from what the message says about the file: WhatsApp is asked for it once, when the
+      // link is opened, not here as well.
+      if (fileLink) {
+        const info = await acct.mediaInfo(c.jid, message_id);
+        if (!info.ok) return failed(info.error);
+        const mime = info.mime.split(';')[0].trim();
+        if (info.kind !== 'image' && info.kind !== 'sticker' && info.kind !== 'audio' && !TEXTUAL.test(mime)) {
+          const url = await fileLink(c.jid, message_id, info.name ?? `${info.kind}${extOf(mime)}`);
+          const size = info.len ? `, ${Math.ceil(info.len / 1024)} KB` : '';
+          return text(
+            `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${mime}${size}\n` +
+            `Download link (works for ${FILE_LINK_MINUTES} minutes, for this one file): ${url}\n` +
+            `Fetch it to read the file, or give it to the user to open. The file is fetched from WhatsApp when the link is opened; ` +
+            `if WhatsApp no longer has it, the link answers with why (an old file needs the phone online).`,
+          );
+        }
+      }
       const r = await acct.fetchMedia(c.jid, message_id);
-      if (!r.ok) return { content: [{ type: 'text' as const, text: `Could not get that file: ${r.error}.` }], isError: true };
+      if (!r.ok) return failed(r.error);
       const mime = r.mime.split(';')[0].trim();
       const about = { type: 'text' as const, text: `${r.kind}${r.name ? ` "${r.name}"` : ''}, ${mime}, ${Math.ceil(r.size / 1024)} KB${r.reuploaded ? ' (uploaded again by the phone)' : ''}` };
       if (r.kind === 'image' || r.kind === 'sticker') return { content: [about, { type: 'image' as const, data: r.data, mimeType: mime }] };
       if (r.kind === 'audio') return { content: [about, { type: 'audio' as const, data: r.data, mimeType: mime }] };
       const uri = `whatsapp://media/${encodeURIComponent(c.jid)}/${encodeURIComponent(message_id)}`;
       if (TEXTUAL.test(mime)) return { content: [about, { type: 'resource' as const, resource: { uri, mimeType: mime, text: Buffer.from(r.data, 'base64').toString('utf8') } }] };
-      // Chat apps refuse other files inside a tool result (Claude: "Resources of type 'application/pdf' are not
-      // currently supported"), and one refused part loses the whole answer. A link the assistant can download works.
-      if (fileLink) {
-        const url = await fileLink(c.jid, message_id, r.name ?? `${r.kind}${extOf(mime)}`);
-        return text(`${about.text}\nDownload link (works for ${FILE_LINK_MINUTES} minutes, for this one file): ${url}\nFetch it to read the file, or give it to the user to open.`);
-      }
       return { content: [about, { type: 'resource' as const, resource: { uri, mimeType: mime, blob: r.data } }] };
     },
   );

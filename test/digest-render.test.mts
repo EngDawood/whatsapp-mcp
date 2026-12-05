@@ -37,7 +37,14 @@ const files: Record<string, { kind: string; mime: string; name?: string; body: s
   pdf1: { kind: 'document', mime: 'application/pdf', name: 'invoice.pdf', body: '%PDF-1.4' },
   txt1: { kind: 'document', mime: 'text/plain; charset=utf-8', name: 'notes.txt', body: 'hello' },
 };
-const acct = { fetchMedia: async (_chat: string, id: string) => {
+const fetched: string[] = [];
+const acct = {
+  mediaInfo: async (_chat: string, id: string) => {
+    const f = files[id];
+    return f ? { ok: true, kind: f.kind, mime: f.mime, name: f.name, len: f.body.length } : { ok: false, error: 'no such file' };
+  },
+  fetchMedia: async (_chat: string, id: string) => {
+  fetched.push(id);
   const f = files[id];
   return f ? { ok: true, kind: f.kind, mime: f.mime, name: f.name, data: Buffer.from(f.body).toString('base64'), size: f.body.length, reuploaded: false } : { ok: false, error: 'no such file' };
 } };
@@ -78,6 +85,9 @@ check('a missing note says so', (await call('update_note', { id: 42, done: true 
 const pdf: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'pdf1' } });
 check('a PDF comes back as one text part with a link, no embedded file', pdf.content.length === 1 && pdf.content[0].type === 'text' && pdf.content[0].text.includes('https://example.test/file/TOKEN/invoice.pdf') && pdf.content[0].text.includes('15 minutes'));
 check('the link is made for that chat and message', linked[0] === `${ALI}|pdf1|invoice.pdf`);
+check('making the link does not download the PDF', !fetched.includes('pdf1'));
+const missing: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'nope' } });
+check('a missing file is an error, with no link', missing.isError === true && missing.content[0].text.includes('no such file') && linked.length === 1);
 const txt: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'txt1' } });
 check('a text file still comes back inline', txt.content[1]?.type === 'resource' && txt.content[1].resource.text === 'hello' && linked.length === 1);
 await client.close();
