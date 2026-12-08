@@ -95,8 +95,8 @@
 	//     data key for them. The service's operator can derive those keys; see the README.
 	//   With neither, nobody can sign in.
 	//
-	// Optional, single-user only: a fixed Bearer token for /mcp, for clients that can't do OAuth.
-	//   `npx wrangler secret put MCP_BEARER_TOKEN` (32+ random characters). OAuth keeps working alongside;
+	// Optional, single-user only: a fixed Bearer token for /connect, for clients that can't do OAuth.
+	//   `npx wrangler secret put MCP_BEARER_TOKEN` (32+ random characters). /mcp stays OAuth-only;
 	//   rotate the secret to revoke it. The account must already exist (sign in in the browser once first).
 	//
 	// Optional: your own domain instead of workers.dev.

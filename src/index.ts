@@ -4,8 +4,8 @@
  * OAuth (workers-oauth-provider) fronts /mcp. Approving a client means signing in (see auth.ts); if WhatsApp
  * isn't linked yet, the same flow continues into the pairing screen, so a first connection links the phone and
  * a later one just signs in. Each person's messages live in their own Durable Object, sealed with a key that
- * only their password can produce. Optionally, a fixed Bearer token (MCP_BEARER_TOKEN, single-user only)
- * also opens /mcp for clients that can't do OAuth; see mcp/bearer.ts.
+ * only their password can produce. Separately, a fixed Bearer token (MCP_BEARER_TOKEN, single-user only)
+ * opens /connect for clients that can't do OAuth; see mcp/bearer.ts. /mcp itself stays OAuth-only.
  */
 import './platform/polyfills.js';
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
@@ -55,10 +55,12 @@ const oauth = new OAuthProvider({
 
 export default {
   fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
-    // A static Bearer token (MCP_BEARER_TOKEN, single-user only) goes straight to the MCP server; anything
-    // else falls through to OAuth unchanged. See mcp/bearer.ts.
-    const served = await serveStaticBearer(request, env);
-    if (served) return served;
+    // /connect is bearer-only (MCP_BEARER_TOKEN, single-user only). /mcp goes straight to OAuth,
+    // with no Bearer check at all. See mcp/bearer.ts.
+    if (new URL(request.url).pathname === '/connect') {
+      const served = await serveStaticBearer(request, env);
+      if (served) return served;
+    }
     return oauth.fetch(request, env, ctx);
   },
   /**

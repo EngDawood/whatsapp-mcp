@@ -27,7 +27,7 @@ export interface AuthEnv {
   WA: DurableObjectNamespace<WhatsAppStore>;
   REGISTRY: DurableObjectNamespace<Registry>;
   WA_OWNER_PASSWORD?: string;
-  /** Optional secret for machine access to /mcp: a fixed Bearer token, single-user only. 32+ random characters. */
+  /** Optional secret for machine access to /connect: a fixed Bearer token, single-user only. 32+ random characters. */
   MCP_BEARER_TOKEN?: string;
   /** "true" to run for many people, signing in through the login service. Many-user mode has to be asked for. */
   OPEN_SIGNUP?: string;
@@ -199,7 +199,7 @@ export async function readSession(env: AuthEnv, token: string | undefined): Prom
   return dek ? { userId: u, dek } : null;
 }
 
-// ---------- static Bearer access to /mcp (single-user only) ----------
+// ---------- static Bearer access to /connect (single-user only) ----------
 
 const BEARER_KEY = 'bearer:';
 /** How long a wrapped data key stays cached under a static Bearer token. Re-unlocking (PBKDF2) runs only then. */

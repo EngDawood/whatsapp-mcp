@@ -1,13 +1,14 @@
-// Static Bearer auth for /mcp (single-user only): a fixed token in Authorization:
-// Bearer, checked before OAuth, with the owner's data key cached wrapped under
-// that token so the PBKDF2 unlock runs once, not on every request.
+// Static Bearer auth on /connect (single-user only): a fixed token in Authorization:
+// Bearer, bearer-only — /mcp stays OAuth-only and is never checked here. The owner's
+// data key is cached wrapped under that token so the PBKDF2 unlock runs once, not on
+// every request.
 import { createAccount } from '../src/account/vault.ts';
 import { bearerIdentity, invalidateBearerCache } from '../src/account/auth.ts';
 import { serveStaticBearer, staticBearerToken } from '../src/mcp/bearer.ts';
 
 const PASSWORD = 'test-owner-password-123';
 const TOKEN = 'test-bearer-token-0123456789abcdef';
-const URL = 'https://whatsapp.example.test/mcp';
+const URL = 'https://whatsapp.example.test/connect';
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail?: unknown) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' -> ' + JSON.stringify(detail)}`); if (!ok) failed++; };
@@ -28,7 +29,7 @@ const makeEnv = (record: any, calls: { n: number }) => ({
   MCP_BEARER_TOKEN: TOKEN,
 }) as any;
 
-const req = (token?: string, path = '/mcp') =>
+const req = (token?: string, path = '/connect') =>
   new Request(`https://whatsapp.example.test${path}`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
 
 // --- bearerIdentity: unlock once, then the KV cache ---
@@ -64,21 +65,26 @@ kv.clear();
 const noAcct = await bearerIdentity(makeEnv(null, { n: 0 }), TOKEN);
 check('no account yet is a distinct no-account outcome, not a crash', !noAcct.ok && (noAcct as any).reason === 'no-account', noAcct);
 
-// --- staticBearerToken: matching only, everything else falls through ---
-check('the matching static token is recognised on /mcp', (await staticBearerToken(req(TOKEN), env)) === TOKEN);
-check('a non-matching Bearer falls through (null, not a 401)', (await staticBearerToken(req('some-oauth-token'), env)) === null);
-check('no Bearer header falls through', (await staticBearerToken(req(undefined), env)) === null);
-check('an unset secret leaves OAuth-only behaviour', (await staticBearerToken(req(TOKEN), { ...env, MCP_BEARER_TOKEN: undefined })) === null);
-check('the static token is only honoured on /mcp', (await staticBearerToken(req(TOKEN, '/login'), env)) === null);
+// --- staticBearerToken: matching only on /connect, everything else is not a match ---
+check('the matching static token is recognised on /connect', (await staticBearerToken(req(TOKEN), env)) === TOKEN);
+check('a non-matching Bearer is not a match (null)', (await staticBearerToken(req('some-oauth-token'), env)) === null);
+check('no Bearer header is not a match', (await staticBearerToken(req(undefined), env)) === null);
+check('an unset secret leaves no static token to match', (await staticBearerToken(req(TOKEN), { ...env, MCP_BEARER_TOKEN: undefined })) === null);
+check('the static token is only honoured on /connect, not /mcp', (await staticBearerToken(req(TOKEN, '/mcp'), env)) === null);
+check('the static token is only honoured on /connect, not /login', (await staticBearerToken(req(TOKEN, '/login'), env)) === null);
 
-// --- serveStaticBearer: dispatch, with a stub MCP handler ---
+// --- serveStaticBearer: /connect is bearer-only; /mcp is never claimed ---
 const seen: any[] = [];
 const fakeMcp = async (_r: Request, _e: any, props: any) => { seen.push(props); return new Response('mcp-ok'); };
 kv.clear(); calls.n = 0;
 const served = await serveStaticBearer(req(TOKEN), env, fakeMcp as any);
-check('a matching Bearer reaches the MCP handler with the owner identity', served !== null && served!.status === 200 && (await served!.text()) === 'mcp-ok' && seen[0]?.userId === 'owner' && seen[0]?.dek === made.dek.toString('base64'), seen);
-check('a non-matching Bearer falls through to OAuth (null)', (await serveStaticBearer(req('some-oauth-token'), env, fakeMcp as any)) === null);
-check('no Bearer falls through to OAuth (null)', (await serveStaticBearer(req(undefined), env, fakeMcp as any)) === null);
+check('a matching Bearer on /connect reaches the MCP handler with the owner identity', served !== null && served!.status === 200 && (await served!.text()) === 'mcp-ok' && seen[0]?.userId === 'owner' && seen[0]?.dek === made.dek.toString('base64'), seen);
+check('/connect with a non-matching Bearer answers 401', (await serveStaticBearer(req('some-oauth-token'), env, fakeMcp as any))?.status === 401);
+check('/connect with no Bearer answers 401', (await serveStaticBearer(req(undefined), env, fakeMcp as any))?.status === 401);
+check('/connect with an unset secret is not intercepted (null, falls through to the owner handler)',
+  (await serveStaticBearer(req(TOKEN), { ...env, MCP_BEARER_TOKEN: undefined }, fakeMcp as any)) === null);
+check('/mcp is never bearer-authenticated, even with the static token (null, goes to OAuth)',
+  (await serveStaticBearer(req(TOKEN, '/mcp'), env, fakeMcp as any)) === null);
 kv.clear();
 const noAcctRes = await serveStaticBearer(req(TOKEN), makeEnv(null, { n: 0 }), fakeMcp as any);
 check('no account yet answers 401 with a sign-in hint', noAcctRes !== null && noAcctRes!.status === 401 && (await noAcctRes!.text()).toLowerCase().includes('sign in'), noAcctRes?.status);
