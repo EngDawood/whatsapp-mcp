@@ -62,10 +62,14 @@ npx wrangler secret put WA_OWNER_PASSWORD
 # 3. Optional: 32+ random characters to turn on /debug.
 npx wrangler secret put WA_PIN
 
-# 4. For Groq/Mistral transcription: a Cloudflare token with AI Gateway Run. Their keys go on the gateway's Provider Keys.
+# 4. Optional: 32+ random characters, for MCP clients that can't do OAuth. They call /connect with
+#    `Authorization: Bearer <token>` instead of signing in. Single-user only; /mcp stays OAuth-only.
+npx wrangler secret put MCP_BEARER_TOKEN
+
+# 5. For Groq/Mistral transcription: a Cloudflare token with AI Gateway Run. Their keys go on the gateway's Provider Keys.
 npx wrangler secret put AI_GATEWAY_TOKEN
 
-# 5. Deploy.
+# 6. Deploy.
 npm run deploy
 ```
 
@@ -77,6 +81,18 @@ Then:
    ```sh
    claude mcp add --transport http whatsapp https://whatsapp-mcp.engdawood.workers.dev/mcp
    ```
+
+   ### Static Bearer token (optional)
+
+   Clients that can't do the OAuth flow can instead point at `https://whatsapp-mcp.engdawood.workers.dev/connect`
+   and send the fixed token, when `MCP_BEARER_TOKEN` is set:
+   `Authorization: Bearer <MCP_BEARER_TOKEN>` on every `/connect` request. `/connect` is bearer-only: a missing
+   or non-matching token answers 401. `/mcp` is untouched and stays OAuth-only, and with the secret unset
+   `/connect` is not served at all (404).
+   The token has no expiry: rotate it (`wrangler secret put MCP_BEARER_TOKEN` again, then redeploy) to revoke
+   it. It only works in single-user mode, and only after the account exists — sign in in the browser once first.
+   The data key is cached in KV wrapped under the token for 30 days, so the password unlock runs once per
+   cache lifetime instead of on every request; a leaked token still opens the data until rotated.
 
    `/llms.txt` is a plain-text page written for assistants: where the endpoint is and what the person has to do.
 
@@ -198,6 +214,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/history/history.ts` | The reader: which chat a name means, when to pull (`FRESH`), default windows (`WINDOW`), paging cursors. |
 | `src/history/connect.ts`, `zone.ts` | Opening an account behind a reader for one request; day windows in `TIMEZONE`. |
 | `src/mcp/server.ts` | The MCP tools and the `instructions` string assistants read. |
+| `src/mcp/bearer.ts` | Optional static Bearer auth on `/connect` (single-user only), bearer-only; `/mcp` stays OAuth-only. |
 | `src/web/routes.ts`, `pair-api.ts`, `chats-api.ts`, `guard.ts` | Pages and sign-in, the pairing calls, the chat viewer's API, who is asking. |
 | `src/web/chats-page.ts` | The chat viewer at `/chats`. |
 | `src/web/pages.ts`, `landing.ts`, `privacy.ts`, `tos.ts`, `ui.ts`, `brand.ts`, `http.ts`, `seats.ts` | HTML and helpers. `ui.ts` has the shared design tokens. |
@@ -268,6 +285,7 @@ Durable Object SQLite bills rows read and written, and a write costs about a tho
 | --- | --- | --- |
 | `WA_OWNER_PASSWORD` | secret | Set. Single-user mode; 12+ characters. |
 | `WA_PIN` | secret, optional | Turns on `/debug` with an `x-pin` header. 32+ characters. |
+| `MCP_BEARER_TOKEN` | secret, optional | A fixed Bearer token for `/connect`, for clients that can't do OAuth. 32+ characters. Single-user only; no expiry, rotate to revoke. `/mcp` stays OAuth-only. |
 | `TIMEZONE` | var | `Asia/Riyadh`. Wins over the zone saved at sign-up. |
 | `DEFAULT_COUNTRY_CODE` | var | `966`. For numbers saved without a country code. |
 | `AI` | Workers AI binding | Set. Turns on `transcribe_audio`. |
