@@ -15,7 +15,7 @@ Hold these on every change:
 
 ## Names that look renamable but aren't
 
-- Secrets are `WA_OWNER_PASSWORD` and `WA_PIN` (upstream: `OWNER_PASSWORD`, `PIN`), plus `AI_GATEWAY_TOKEN` for Groq/Mistral transcription (the provider keys are stored on the AI Gateway, not in the Worker).
+- Secrets are `WA_OWNER_PASSWORD` and `WA_PIN` (upstream: `OWNER_PASSWORD`, `PIN`), plus `AI_GATEWAY_TOKEN` for Groq/Mistral transcription (the provider keys are stored on the AI Gateway, not in the Worker) and the optional `MCP_BEARER_TOKEN` — a fixed Bearer token for `/mcp`, single-user only, checked in `src/mcp/bearer.ts` before OAuth, with the data key cached wrapped under it in KV (see `bearerIdentity` in `src/account/auth.ts`).
 - The KV namespace is named `WA_OAUTH_KV` in the account, but its **binding** stays `OAUTH_KV`: `@cloudflare/workers-oauth-provider` reads `env.OAUTH_KV` and has no option to change it.
 - `wrangler.jsonc` is this deployment's real config (KV id, `TIMEZONE=Asia/Riyadh`, `DEFAULT_COUNTRY_CODE=966`) and is committed; there is no `wrangler.local.jsonc`.
 

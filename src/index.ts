@@ -4,13 +4,15 @@
  * OAuth (workers-oauth-provider) fronts /mcp. Approving a client means signing in (see auth.ts); if WhatsApp
  * isn't linked yet, the same flow continues into the pairing screen, so a first connection links the phone and
  * a later one just signs in. Each person's messages live in their own Durable Object, sealed with a key that
- * only their password can produce.
+ * only their password can produce. Optionally, a fixed Bearer token (MCP_BEARER_TOKEN, single-user only)
+ * also opens /mcp for clients that can't do OAuth; see mcp/bearer.ts.
  */
 import './platform/polyfills.js';
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { WhatsAppStore } from './whatsapp/whatsapp-do.js';
 import { handleMcp } from './mcp/server.js';
+import { serveStaticBearer } from './mcp/bearer.js';
 import { ownerHandler } from './web/routes.js';
 import { accountStub, seatRegistry, serverMode, signupLimitOf, userIdFor, type AuthEnv } from './account/auth.js';
 import { notify } from './account/notify.js';
@@ -52,7 +54,13 @@ const oauth = new OAuthProvider({
 });
 
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) => oauth.fetch(request, env, ctx),
+  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
+    // A static Bearer token (MCP_BEARER_TOKEN, single-user only) goes straight to the MCP server; anything
+    // else falls through to OAuth unchanged. See mcp/bearer.ts.
+    const served = await serveStaticBearer(request, env);
+    if (served) return served;
+    return oauth.fetch(request, env, ctx);
+  },
   /**
    * Once a day. Single user: check that WhatsApp is still reaching the server, and email the owner if not (see
    * whatsapp/health.ts). Many users: write the seat and waitlist counts, and yesterday's signups and deletions, to

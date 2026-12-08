@@ -15,7 +15,7 @@
  * for agents, and a session for the browser. Both keep it encrypted under the token itself, so this server
  * stores nothing that can open a user's data on its own.
  */
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createAccount, KEY_STRETCH, newToken, openAccount, openForToken, sealForToken, tokenId, unwrapForToken, wrapForToken } from './vault.js';
 import type { AccountRecord } from './vault.js';
 import type { WhatsAppStore } from '../whatsapp/whatsapp-do.js';
@@ -27,6 +27,8 @@ export interface AuthEnv {
   WA: DurableObjectNamespace<WhatsAppStore>;
   REGISTRY: DurableObjectNamespace<Registry>;
   WA_OWNER_PASSWORD?: string;
+  /** Optional secret for machine access to /mcp: a fixed Bearer token, single-user only. 32+ random characters. */
+  MCP_BEARER_TOKEN?: string;
   /** "true" to run for many people, signing in through the login service. Many-user mode has to be asked for. */
   OPEN_SIGNUP?: string;
   /** The login service that says who someone is and hands over their data key. Defaults to finereli's. */
@@ -55,7 +57,8 @@ const randomId = () => hex(crypto.getRandomValues(new Uint8Array(16)).buffer);
 /** Constant-time string comparison (hash both sides first so lengths don't leak). */
 export async function sameSecret(a: string, b: string) {
   const [x, y] = await Promise.all([crypto.subtle.digest('SHA-256', enc.encode(a)), crypto.subtle.digest('SHA-256', enc.encode(b))]);
-  return (crypto.subtle as any).timingSafeEqual(x, y) as boolean;
+  // node:crypto's timingSafeEqual, like vault.ts already uses; crypto.subtle has no timingSafeEqual in Node.
+  return timingSafeEqual(Buffer.from(x), Buffer.from(y));
 }
 
 export const isSingleUser = (env: AuthEnv) => Boolean(env.WA_OWNER_PASSWORD);
@@ -194,6 +197,50 @@ export async function readSession(env: AuthEnv, token: string | undefined): Prom
   const { u, k } = JSON.parse(raw) as { u: string; k: string };
   const dek = unwrapForToken(token, k);
   return dek ? { userId: u, dek } : null;
+}
+
+// ---------- static Bearer access to /mcp (single-user only) ----------
+
+const BEARER_KEY = 'bearer:';
+/** How long a wrapped data key stays cached under a static Bearer token. Re-unlocking (PBKDF2) runs only then. */
+export const BEARER_CACHE_SECONDS = 30 * 86_400;
+
+export type BearerResult =
+  | { ok: true; who: Identity; cached: boolean }
+  | { ok: false; reason: 'not-single' | 'no-account' | 'wrong-password'; error: string };
+
+/**
+ * The owner, from a static Bearer token that already matched MCP_BEARER_TOKEN (see mcp/bearer.ts).
+ * The data key is cached in KV wrapped under the token, like a session (see mintSession): the stored copy
+ * opens nothing on its own, and the PBKDF2 unlock runs only on a cache miss or a forced refresh.
+ * `force` skips the cache, for when the cached key turns out stale (the account was recreated).
+ */
+export async function bearerIdentity(env: AuthEnv, token: string, opts?: { force?: boolean }): Promise<BearerResult> {
+  if (!isSingleUser(env)) return { ok: false, reason: 'not-single', error: 'Static Bearer auth is for one person. This server is not in single-user mode.' };
+  const userId = userIdFor(env);
+  const key = BEARER_KEY + tokenId(token);
+  if (!opts?.force) {
+    // A corrupt cache entry is a miss, not a crash: fall through and unlock fresh below.
+    try {
+      const raw = await env.OAUTH_KV.get(key);
+      if (raw) {
+        const { u, k } = JSON.parse(raw) as { u: string; k: string };
+        const dek = unwrapForToken(token, k);
+        if (dek && u === userId) return { ok: true, who: { userId: u, dek }, cached: true };
+      }
+    } catch { /* treat as a cache miss */ }
+  }
+  const { record } = await accountStub(env, userId).account();
+  if (!record) return { ok: false, reason: 'no-account', error: 'No account yet. Sign in in the browser first to create it, then use the Bearer token.' };
+  const dek = await openAccount(env.WA_OWNER_PASSWORD!, record);
+  if (!dek) return { ok: false, reason: 'wrong-password', error: 'The owner password no longer opens this account. Sign in in the browser to fix it.' };
+  await env.OAUTH_KV.put(key, JSON.stringify({ u: userId, k: wrapForToken(token, dek) }), { expirationTtl: BEARER_CACHE_SECONDS });
+  return { ok: true, who: { userId, dek }, cached: false };
+}
+
+/** Drop the cached data key for a static Bearer token, so the next request unlocks fresh. */
+export async function invalidateBearerCache(env: AuthEnv, token: string): Promise<void> {
+  await env.OAUTH_KV.delete(BEARER_KEY + tokenId(token));
 }
 
 // ---------- file links: one message's file, for a short while ----------
