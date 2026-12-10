@@ -441,7 +441,7 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
         'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, audio as audio, ' +
         `text documents as text. A PDF comes back with its first ${PDF_PAGES} pages as pictures to read, plus a download link. ` +
         `Other files (Word and Excel files, videos) come back as a private download link that works for ` +
-        `${FILE_LINK_MINUTES} minutes: fetch that URL to read the file, or hand it to the user. Files over 10 MB are refused. ` +
+        `${FILE_LINK_MINUTES} minutes: fetch that URL to read the file, or hand it to the user. Files over 25 MB are refused. ` +
         "WhatsApp keeps files for a few weeks; for older ones the phone is asked to upload the file again, which only works while it is online and still has it." +
         (canTranscribe ? ' For what a voice note says, transcribe_audio is cheaper than fetching the audio.' : ''),
       inputSchema: {
