@@ -54,7 +54,7 @@ const PULL_MAX_MS = 5 * 60_000;
 const PULL_WAIT_MS = 50_000;
 const REUPLOAD_WAIT_MS = 30_000;
 /** Largest file get_media hands back. Bigger ones would swamp an agent's context anyway. */
-export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+export const MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 
 const show = (x: unknown): string =>
   x instanceof Error ? `${x.name}: ${x.message}` : typeof x === 'string' ? x : JSON.stringify(x, (_k, v) => (v instanceof Error ? `${v.name}: ${v.message}` : v));
