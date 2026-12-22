@@ -93,8 +93,10 @@ export class WhatsAppStore extends DurableObject<Env> {
   health(): Health {
     if (!hasSchema(this.ctx.storage.sql)) return { paired: false, lastPull: 0, lastFail: null };
     let lastFail: Health['lastFail'] = null;
+    let undecrypted: Health['undecrypted'] = null;
     try { lastFail = JSON.parse(this.meta('last_fail') || 'null'); } catch {}
-    return { paired: this.isPaired(), lastPull: Number(this.meta('last_pull') ?? 0), lastFail };
+    try { undecrypted = JSON.parse(this.meta('undecrypted') || 'null'); } catch {}
+    return { paired: this.isPaired(), lastPull: Number(this.meta('last_pull') ?? 0), lastFail, undecrypted };
   }
 
   private meta(k: string): string | null {

@@ -50,7 +50,7 @@ const oauth = new OAuthProvider({
   authorizeEndpoint: '/authorize',
   tokenEndpoint: '/token',
   clientRegistrationEndpoint: '/register',
-  scopesSupported: ['whatsapp'],
+  scopesSupported: ['whatsapp', 'offline_access'],
   refreshTokenTTL: 10 * 365 * 24 * 60 * 60,
 });
 

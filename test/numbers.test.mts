@@ -111,6 +111,21 @@ ok('a read with `number` uses that one alone', r2.startsWith('[WhatsApp number: 
 const bad = await call('get_messages', { chat: 'Ali', number: 'Shop' });
 ok('an unknown number is an error, not the default', bad.error && !bad.text.includes('dinner'), bad);
 
+// each number's whats_new cursor is its own
+const w1 = await call('whats_new'), w2 = await call('whats_new', { number: 'Work' });
+const cur1 = /cursor "([^"]+)"/.exec(w1.text)?.[1], cur2 = /cursor "([^"]+)"/.exec(w2.text)?.[1];
+ok('whats_new stays on its own number', w1.text.includes('dinner') && !w1.text.includes('order') && w2.text.includes('order') && !w2.text.includes('dinner'), [w1, w2]);
+ok('a cursor works on its own number', (await call('whats_new', { cursor: cur1 })).text.includes('Nothing new') && (await call('whats_new', { cursor: cur2, number: 'Work' })).text.includes('Nothing new'), [cur1, cur2]);
+ok('and is refused on another, not used to hide messages', (await call('whats_new', { cursor: cur2 })).error && (await call('whats_new', { cursor: cur1, number: 'Work' })).error);
+
+// messages one number could not decrypt are that number's alone
+env.WA.get('owner#2').setMeta('undecrypted', JSON.stringify({ n: 14, at: Date.now() }));
+ok('the undecrypted warning shows on its own number only', (await call('list_chats', { number: 'Work' })).text.includes('14 messages') && !(await call('list_chats')).text.includes('decrypt'));
+ok('on its own card and chat list only', (await pair('/pair/numbers')).body.numbers.map((n: any) => n.undecrypted?.n ?? 0).join() === '0,14' && (await chats('/api/chats?n=2')).body.undecrypted?.n === 14 && !(await chats('/api/chats')).body.undecrypted);
+const und = accountAlerts([main.health(), env.WA.get('owner#2').health()], Date.now());
+ok('and in the daily email, by place', und.length === 1 && und[0].title.includes('decrypted') && und[0].title.endsWith('number 2 of 2'), und);
+env.WA.get('owner#2').setMeta('undecrypted', '');
+
 // two calls at once must not swap numbers
 const both = await Promise.all(Array.from({ length: 20 }, (_, i) => call('get_messages', { chat: 'Ali', number: i % 2 ? 'Work' : 'Personal' })));
 ok('calls at the same time stay on their own number', both.every((r, i) => r.text.includes(i % 2 ? 'order' : 'dinner') && !r.text.includes(i % 2 ? 'dinner' : 'order')));

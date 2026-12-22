@@ -6,7 +6,7 @@ The server is a linked device, like WhatsApp Web. It reads and searches the hist
 
 ## How it works
 
-The phone stays the source of truth. The server does not stay connected to WhatsApp: when an assistant reads and the stored copy is more than 30 minutes old, it logs in, collects whatever WhatsApp queued since last time, writes it to its own database and disconnects after a few quiet seconds (60 seconds at most). The web page's refresh button uses a 5-minute window, and `sync_now` pulls on demand. The windows are long on purpose: each pull is a fresh login from a Cloudflare IP, and fewer logins keep the business number's risk low.
+The phone stays the source of truth. The server does not stay connected to WhatsApp: when an assistant reads and the stored copy is more than 30 minutes old, it logs in, collects whatever WhatsApp queued since last time, writes it to its own database and disconnects after a few quiet seconds, or as soon as what arrives is live (5 minutes at most, for a long backlog). The web page's refresh button uses a 5-minute window, and `sync_now` pulls on demand. The windows are long on purpose: each pull is a fresh login from a Cloudflare IP, and fewer logins keep the business number's risk low.
 
 Everything lives in one Durable Object's SQLite database, sealed with a key that comes from my password. The session connects with `markOnlineOnConnect: false`, so the phone keeps showing notifications.
 
@@ -168,6 +168,7 @@ Each send logs in to WhatsApp if no session is open, so it adds to the number of
 | `update_note` | Mark a note done, change its text or reminder day, or delete it. |
 | `get_media` | Fetch the photo, voice note, video or document behind a message. A PDF's first 3 pages come back as pictures; PDFs, Office files and videos also get a 15-minute download link. |
 | `transcribe_audio` | Voice notes to text, kept with the message. Up to 20 per call. |
+| `whats_new` | What arrived since the last check, across all chats, with a cursor for next time. For regular check-ins. |
 | `prepare_message` | Only with `ALLOW_SENDING`. Draft a text, photo or document, optionally as a quoted reply. Sends nothing. |
 | `prepare_reaction` | Only with `ALLOW_SENDING`. Draft an emoji reaction. Sends nothing. |
 | `send_prepared` | Only with `ALLOW_SENDING`. Send one draft, once. |
@@ -229,6 +230,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/account/limits.ts`, `registry.ts`, `notify.ts` | Mode detection and the upstream multi-user code (caps, seats, alert email). Off in this deployment. |
 | `src/whatsapp/whatsapp-do.ts` | The Durable Object, keyless part. `open(key)` returns the `Account`. |
 | `src/whatsapp/account.ts` | The open `Account`: Baileys sessions (`runSession`, `pull`, `pullIfStale`, pairing), media, transcripts, logout. |
+| `src/whatsapp/arrivals.ts` | When a pull has caught up, and how many messages it could not decrypt. Pure. |
 | `src/whatsapp/translate.ts` | WhatsApp's wire format to plain events (message, reaction, edit, delete), media refs, quoted replies. Pure. New message kinds go here. |
 | `src/whatsapp/auth-state.ts` | Baileys auth state on the Durable Object's SQLite, sealed. |
 | `src/whatsapp/media.ts`, `transcribe.ts` | Download and decrypt files from WhatsApp's CDN; voice notes to text: Groq, then Mistral, through AI Gateway, then Workers AI. |
@@ -258,8 +260,8 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 
 All WhatsApp traffic happens inside `runSession()` in `src/whatsapp/account.ts`:
 
-- **Pairing** (`startPairing`, `requestPairingCode`). Baileys emits QR strings, rendered to SVG for the setup page. After a scan WhatsApp closes the socket with code 515 and the session reconnects with the new credentials. History arrives as `messaging-history.set` chunks with a progress percentage. The session ends at 100 percent plus a few quiet seconds. A Durable Object alarm keeps the object alive while it runs, so closing the page doesn't stop the import.
-- **Pull** (`pull`, `pullIfStale`). Reconnects with stored credentials, receives what WhatsApp queued, and ends after 4 quiet seconds or 60 seconds in all.
+- **Pairing** (`startPairing`, `requestPairingCode`). Baileys emits QR strings, rendered to SVG for the setup page. A phone-number code is asked for once a QR would show, with one retry; its key needs 131,072 PBKDF2 rounds, over the Workers limit of 100,000, so `polyfills.ts` computes that one. After a scan WhatsApp closes the socket with code 515 and the session reconnects with the new credentials. History arrives as `messaging-history.set` chunks with a progress percentage. The session ends at 100 percent plus a few quiet seconds. A Durable Object alarm keeps the object alive while it runs, so closing the page doesn't stop the import.
+- **Pull** (`pull`, `pullIfStale`). Reconnects with stored credentials, receives what WhatsApp queued, and ends after 4 quiet seconds, or 3 seconds after live messages start arriving (`caught_up`), or 5 minutes in all. The rules are in `arrivals.ts`. Ten or more messages that could not be decrypted raise a warning to relink, on reads, the pages and the daily email, until a sync comes through clean.
 
 Callers share one session. Idle detection counts only data events (`messaging-history.set`, `messages.upsert`), because presence and contact updates never stop.
 

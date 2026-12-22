@@ -1,5 +1,5 @@
 /** The pages a person sees while signing in and linking their phone. */
-import { esc, page, xLink } from './ui.js';
+import { REPO, esc, page, xLink } from './ui.js';
 
 export function messagePage(title: string, text: string, status?: { href: string; label: string }) {
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
@@ -42,7 +42,7 @@ export function fullPage(limit: number, contact?: string, email = '') {
 <h1>Full for now</h1>
 <p>${fullLine(limit)}</p>
 ${waitlistForm('sign-in', email)}
-<p>${contact ? `Questions? I'm ${xLink(contact)} on X. ` : ''}You can also run your own copy, which has no limit. <a href="https://github.com/finereli/whatsapp-mcp">The setup guide</a> takes a few minutes.</p>
+<p>${contact ? `Questions? I'm ${xLink(contact)} on X. ` : ''}You can also run your own copy, which has no limit. <a href="${REPO}">The setup guide</a> takes a few minutes.</p>
 <p class="muted"><a href="/">Back</a></p>`, { css: waitlistCss });
 }
 
@@ -238,7 +238,7 @@ function rejectedScreen(s) {
   if (!screen('rejected',
     '<h1>Your history is too big for this service</h1>' +
     '<p>WhatsApp sent more than this service takes (' + lim + '). Nothing was kept: what arrived has been deleted and your phone is unlinked.</p>' +
-    '<p>You can run your own copy, which has no limit: <a href="https://github.com/finereli/whatsapp-mcp">the setup guide</a> takes a few minutes.' + dm + '</p>' +
+    '<p>You can run your own copy, which has no limit: <a href="${REPO}">the setup guide</a> takes a few minutes.' + dm + '</p>' +
     '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my account</button><a href="/signout">Sign out</a></div></div>')) return;
   wireErase();
 }
@@ -350,7 +350,7 @@ function link(slot) {
 function card(s) {
   var many = numbers.length > 1, name = many ? s.label : 'Your WhatsApp';
   var body = h('div', { cls: 'card-body' }), busy = s.paired && importing(s);
-  var pill = s.broken ? ['Unavailable', 'warn'] : !s.paired ? ['Not linked', 'warn'] : busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : ['Linked', 'ok'];
+  var pill = s.broken ? ['Unavailable', 'warn'] : !s.paired ? ['Not linked', 'warn'] : busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : s.undecrypted ? ['Missing messages', 'warn'] : ['Linked', 'ok'];
   body.appendChild(h('div', { cls: 'card-head' }, [
     h('div', {}, [h('div', { cls: 'label', text: name }), s.phone ? h('div', { cls: 'phone', dir: 'ltr', text: s.phone }) : null]),
     h('span', { cls: 'pill ' + pill[1], text: pill[0] })]));
@@ -369,6 +369,7 @@ function card(s) {
     if (s.paired && s.lastFail) body.appendChild(h('p', { cls: 'warnline', text: s.lastFail.reason === 'no_backlog_signal'
       ? 'WhatsApp stopped delivering new messages here. On your phone, remove this device under Linked Devices, then use "Unlink and scan again" below. Stored messages are kept.'
       : 'The latest sync failed (' + s.lastFail.reason + ', ' + ago(s.lastFail.at) + '), so newer messages may be missing.' }));
+    if (s.paired && s.undecrypted) body.appendChild(h('p', { cls: 'warnline', text: fmt(s.undecrypted.n) + ' messages could not be decrypted (' + ago(s.undecrypted.at) + '), so some are probably missing. If this stays, remove this device under Linked Devices on your phone, then use "Unlink and scan again" below. Stored messages are kept.' }));
     if (s.full) body.appendChild(h('p', { cls: 'warnline' }, ['This account has reached the size limit, so new messages are no longer being added.', s.contact ? h('span', {}, [' Message ', h('a', { href: 'https://x.com/' + s.contact, rel: 'noopener', text: '@' + s.contact }), ' on X.']) : null]));
     if (s.unnamed) body.appendChild(h('p', { cls: 'muted', text: fmt(s.unnamed) + ' chats are known only by phone number. Ask your agent to find their names in your contacts.' }));
   }

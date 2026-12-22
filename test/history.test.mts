@@ -31,6 +31,7 @@ store.ingestMessages([
 ]);
 
 let pulls = 0, linked = true, failPull = false, endedBadly = false, stillSyncing = false, noSignal = false;
+let broken: { n: number; at: number } | null = null;
 const live = {
   isPaired: () => linked,
   pullIfStale: async (ms: number) => {
@@ -42,6 +43,7 @@ const live = {
     return { ok: true, reason: 'idle', added: ms === 60_000 ? 2 : 0 };
   },
   lastPull: () => 0,
+  undecrypted: () => broken,
 };
 const h = new History(store, live, 'Asia/Riyadh', { countryCode: '966', now: () => NOW * 1000 });
 
@@ -100,6 +102,21 @@ check('a link that connects but delivers nothing says to relink', dead.linked &&
 noSignal = false;
 linked = false;
 check('no phone linked is said, not pulled', !(await h.refresh()).linked);
+
+// a link that can't decrypt is said on every read, pulled or not, until it clears
+linked = true;
+broken = { n: 14, at: NOW * 1000 };
+const warned = await h.refresh();
+check('undecrypted messages come with a warning, not an error', !warned.error && Boolean(warned.warning?.includes('14 messages') && warned.warning.includes('Unlink and scan again')), warned);
+broken = null;
+check('and no warning once clear', !('warning' in (await h.refresh())));
+
+// what's new
+const w1 = await h.whatsNew({ hours: 1, perChat: 2, maxChats: 1 });
+check('without a cursor it covers the last hours', w1.total === 9 && w1.chats[0].jid === DANA && w1.chats[0].count === 7 && w1.chats[0].messages.map((m) => m.id).join() === 'd5,d6' && w1.rest.length === 2, w1);
+const madeUp = await h.whatsNew({ cursor: '2026-01-01', perChat: 5, maxChats: 5 }).then(() => '', (e) => e.message);
+check('a made-up cursor is refused', madeUp.includes('not a whats_new cursor'), madeUp);
+check('nothing new right after', (await h.whatsNew({ cursor: w1.cursor, perChat: 5, maxChats: 5 })).total === 0);
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

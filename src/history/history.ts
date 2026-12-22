@@ -9,6 +9,7 @@
  */
 import type { Store } from '../store/store.js';
 import { toJid } from '../whatsapp/phone.js';
+import type { Undecrypted } from '../whatsapp/arrivals.js';
 
 /** A method that may answer now or later: the same Store method in-process, or through an RPC stub. */
 type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...a: A) => R | Promise<Awaited<R>> : never };
@@ -16,13 +17,14 @@ type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...
 /** The store queries the reader needs. */
 export type Records = Async<Pick<Store,
   'listChats' | 'chatList' | 'resolveChat' | 'chatName' | 'getMessages' | 'context' | 'search' | 'unanswered' | 'activity' |
-  'digest' | 'notes' | 'unnamedChats' | 'counts'
+  'digest' | 'whatsNew' | 'notes' | 'unnamedChats' | 'counts'
 >>;
 /** The live side: whether a phone is linked, and pulling new messages from WhatsApp. */
 export interface Live {
   isPaired(): boolean | Promise<boolean>;
   pullIfStale(maxAgeMs: number): unknown;
   lastPull(): number | Promise<number>;
+  undecrypted(): Undecrypted | null | Promise<Undecrypted | null>;
 }
 
 /**
@@ -31,7 +33,7 @@ export interface Live {
  */
 export const FRESH = { read: 30 * 60_000, button: 5 * 60_000 } as const;
 /** Default look-back windows, in days. */
-export const WINDOW = { unanswered: 14, activity: 7 } as const;
+export const WINDOW = { unanswered: 14, activity: 7, whatsNew: 1 } as const;
 
 const DAY = 86_400;
 
@@ -66,22 +68,35 @@ export type Resolution =
 
 /** What fixed a link that connects but receives nothing. */
 export const RELINK_HINT = "the owner should remove this device under Linked devices on the phone, then use 'Unlink and scan again' (stored messages are kept)";
+/** Said while the link can't decrypt what arrives; the missing messages leave no other trace. */
+export const undecryptedWarning = (u: Undecrypted) =>
+  `${u.n} messages could not be decrypted at a recent sync, so some chats are probably missing messages; if this keeps showing, ${RELINK_HINT}`;
 
 export class History {
   constructor(
     readonly store: Records,
     private live: Live,
     readonly tz: string,
-    private opts: { countryCode?: string; now?: () => number } = {},
+    private opts: { countryCode?: string; now?: () => number; slot?: number } = {},
   ) {}
 
   private now() { return Math.floor((this.opts.now?.() ?? Date.now()) / 1000); }
 
   /**
    * Pull from WhatsApp first if the stored copy is older than maxAgeMs. Never throws: a failed pull still lets the
-   * caller read what is stored, and says why in `error`.
+   * caller read what is stored, and says why in `error`. `warning` is about the link itself, whether or not it pulled.
    */
-  async refresh(maxAgeMs: number = FRESH.read): Promise<{ linked: boolean; added: number; error?: string }> {
+  async refresh(maxAgeMs: number = FRESH.read): Promise<{ linked: boolean; added: number; error?: string; warning?: string }> {
+    const r = await this.topUp(maxAgeMs);
+    if (!r.linked) return r;
+    // right after a deploy, an object still on the previous code can't answer this
+    try {
+      const u = await this.live.undecrypted();
+      if (u) return { ...r, warning: undecryptedWarning(u) };
+    } catch {}
+    return r;
+  }
+  private async topUp(maxAgeMs: number): Promise<{ linked: boolean; added: number; error?: string }> {
     try {
       if (!(await this.live.isPaired())) return { linked: false, added: 0 };
       const r = (await this.live.pullIfStale(maxAgeMs)) as { added?: number; ok?: boolean; reason?: string } | null;
@@ -152,6 +167,23 @@ export class History {
   async unanswered(o: { since?: string | number; limit: number }) {
     const since = parseTime(o.since) ?? this.now() - WINDOW.unanswered * DAY;
     return { since, rows: await this.store.unanswered({ since, limit: o.limit }) };
+  }
+
+  /**
+   * What arrived since a cursor from an earlier call ("n123"), or in the last `hours` without one. The answer's cursor
+   * is where the next call starts. A position means nothing on another WhatsApp number and would hide messages there, so
+   * a cursor from an extra number says which it is from ("n123.2") and works on that one only.
+   */
+  async whatsNew(o: { cursor?: string; hours?: number; perChat: number; maxChats: number }) {
+    const c = o.cursor?.trim();
+    const m = /^n(\d{1,15})(?:\.(\d{1,3}))?$/.exec(c ?? '');
+    if (c && !m) throw new Error(`"${c}" is not a whats_new cursor. Leave it out to look back by hours`);
+    const slot = this.opts.slot ?? 1;
+    if (m && Number(m[2] ?? 1) !== slot) throw new Error(`The cursor "${c}" is from another of the user's WhatsApp numbers. Each number has its own: pass the \`number\` it came from, or leave the cursor out`);
+    const { last, ...r } = await this.store.whatsNew({
+      after: m ? Number(m[1]) : undefined, since: this.now() - (o.hours ?? WINDOW.whatsNew * 24) * 3600, perChat: o.perChat, maxChats: o.maxChats,
+    });
+    return { ...r, cursor: slot === 1 ? `n${last}` : `n${last}.${slot}` };
   }
 
   /** Who talked how much. Default window: the last WINDOW.activity days up to now. */

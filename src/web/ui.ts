@@ -2,6 +2,9 @@
 
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+/** This deployment's code, linked from every page. Upstream is credited in LICENSE and the README, not on the pages. */
+export const REPO = 'https://github.com/EngDawood/whatsapp-mcp';
+
 /** An X handle is letters, digits and underscores, at most 15. Anything else is dropped, since it ends up in HTML and URLs. */
 export const xHandle = (v?: string): string | undefined => {
   const h = (v ?? '').trim().replace(/^@/, '');

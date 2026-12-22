@@ -18,6 +18,7 @@ import type { sqliteAuthState } from './auth-state.js';
 import { initSchema, type Store } from '../store/store.js';
 import type { MediaKind, MediaRef } from './translate.js';
 import { downloadMedia } from './media.js';
+import { Arrivals, type Undecrypted } from './arrivals.js';
 import { TEXT_MAX, authorOf, contentOf, fetchFile, isEmoji, uploadFile } from './send.js';
 import type { OutFile, Outgoing } from '../store/outbox.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
@@ -32,8 +33,8 @@ type Phase = 'idle' | 'connecting' | 'qr' | 'syncing';
 export interface SessionResult { reason: string; ok: boolean; added: number; ms: number }
 /** How long reads leave WhatsApp alone after a failed pull, so a refused login isn't retried on every call. */
 const RETRY_AFTER_FAIL_MS = 5 * 60_000;
-/** Only a session that went quiet after WhatsApp's backlog arrived has caught up; `max_time` means it was cut off. */
-const okReason = (r: string) => r === 'idle';
+/** Caught up means the backlog arrived and then it went quiet or live; `max_time` means it was cut off. */
+const okReason = (r: string) => r === 'idle' || r === 'caught_up';
 /** What a caller gets when it stops waiting while the session is still running in the background. */
 export const STILL_SYNCING = 'still_syncing';
 /**
@@ -50,7 +51,7 @@ const NO_SIGNAL_QUIET_MS = 30_000;
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
 /**
- * A pull ends as soon as the backlog is in and WhatsApp goes quiet, which takes seconds when we are current. The cap
+ * A pull ends as soon as the backlog is in and WhatsApp goes quiet or live (Arrivals), seconds when we are current. The cap
  * only matters after a long gap, when WhatsApp streams the backlog slowly (about 40 messages a minute was seen).
  */
 const PULL_MAX_MS = 5 * 60_000;
@@ -185,6 +186,7 @@ export class Account extends RpcTarget {
       phone: this.phone(),
       lastPull: this.lastPull(),
       lastFail: this.lastFail(),
+      undecrypted: this.undecrypted(),
       ...this.standing(),
       ...this.store.counts(),
     };
@@ -201,14 +203,41 @@ export class Account extends RpcTarget {
     }
   }
 
+  /**
+   * A code to type into WhatsApp instead of scanning. WhatsApp takes the request only once it would show a QR code, so
+   * wait for one. One retry, if the connection drops on the way.
+   */
   async requestPairingCode(phone: string) {
-    await this.startPairing();
     const digits = phone.replace(/\D/g, '');
-    for (let i = 0; i < 40 && !this.sock; i++) await new Promise((r) => setTimeout(r, 250));
-    if (!this.sock) throw new Error('socket did not start');
-    await new Promise((r) => setTimeout(r, 1500)); // the code request needs the noise handshake done
-    this.pairingCode = await this.sock.requestPairingCode(digits);
-    return this.pairingCode;
+    if (digits.length < 8 || digits.length > 15) throw new Error('That number looks too short or too long. Include the country code.');
+    await this.startPairing();
+    const ready = async () => {
+      for (let i = 0; i < 80 && !(this.sock && this.qr); i++) await new Promise((r) => setTimeout(r, 250));
+      if (!this.sock || !this.qr) throw new Error('WhatsApp did not answer in time. Try again in a minute.');
+      return this.sock;
+    };
+    // an earlier request that came to nothing leaves its number as the account's identity, and the socket then tries to
+    // log in as it instead of offering a new link
+    if (!this.auth.isPaired() && this.auth.state.creds.me) this.resetPairing();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        this.pairingCode = await (await ready()).requestPairingCode(digits);
+        this.host.note('pairing code issued', true);
+        return this.pairingCode;
+      } catch (e: any) {
+        this.host.note('pairing code failed', true);
+        if (!this.auth.isPaired()) this.resetPairing();
+        if (attempt >= 1) throw e;
+      }
+    }
+  }
+
+  /** Forget a half-finished link and reconnect with fresh credentials, so WhatsApp offers a new QR. */
+  private resetPairing() {
+    this.auth.clear();
+    this.pairingCode = null;
+    this.qr = null;
+    try { this.sock?.end(undefined); } catch {} // the session reconnects by itself
   }
 
   /** Unlink this device on WhatsApp's side (so it vanishes from the phone's list), then forget the session. Messages stay. */
@@ -221,7 +250,7 @@ export class Account extends RpcTarget {
       }
     }
     this.auth.clear();
-    this.host.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('last_pull', 'last_try', 'last_fail')`);
+    this.host.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('last_pull', 'last_try', 'last_fail', 'undecrypted')`);
   }
 
   /**
@@ -269,7 +298,7 @@ export class Account extends RpcTarget {
   }
 
   linkInfo() {
-    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), lastFail: this.lastFail(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), lastFail: this.lastFail(), undecrypted: this.undecrypted(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
   }
 
   /** The linked number, for the owner's own dashboard. */
@@ -286,6 +315,13 @@ export class Account extends RpcTarget {
   /** The most recent pull that failed, if no pull has succeeded since. */
   lastFail(): { reason: string; at: number } | null {
     const raw = this.store.getMeta('last_fail');
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+
+  /** Messages the last pulls could not decrypt, when there were enough to mean the link needs redoing. */
+  undecrypted(): Undecrypted | null {
+    const raw = this.store.getMeta('undecrypted');
     if (!raw) return null;
     try { return JSON.parse(raw); } catch { return null; }
   }
@@ -587,6 +623,7 @@ export class Account extends RpcTarget {
       let done = false;
       let lastActivity = Date.now();
       let backlogDelivered = false;
+      const arrivals = new Arrivals();
       let openedAt = 0;
       let restarts = 0;
       const touch = () => { lastActivity = Date.now(); };
@@ -628,7 +665,12 @@ export class Account extends RpcTarget {
             this.store.setMeta('last_fail', JSON.stringify({ reason, at }));
           }
         }
-        this.host.note(`session end: ${reason}, +${this.sessionAdded} messages`, true);
+        if (this.auth.isPaired() && openedAt) {
+          const v = arrivals.verdict();
+          if (v === 'broken') this.store.setMeta('undecrypted', JSON.stringify({ n: arrivals.undecrypted, at: Date.now() } satisfies Undecrypted));
+          else if (v === 'fine' && this.undecrypted()) this.store.setMeta('undecrypted', '');
+        }
+        this.host.note(`session end: ${reason}, +${this.sessionAdded} messages${arrivals.undecrypted ? `, ${arrivals.undecrypted} not decrypted` : ''}`, true);
         resolve({ reason, ok, added: this.sessionAdded, ms: Date.now() - started });
       };
 
@@ -656,7 +698,7 @@ export class Account extends RpcTarget {
             if (ev['connection.update']) {
               const u = ev['connection.update'];
               if (u.qr) { this.qr = u.qr; this.phase = 'qr'; this.host.note('qr', true); }
-              if (u.receivedPendingNotifications) { backlogDelivered = true; this.host.note('backlog delivered', true); }
+              if (u.receivedPendingNotifications) { backlogDelivered = true; arrivals.backlogDelivered(Date.now()); this.host.note('backlog delivered', true); }
               if (u.connection === 'open') {
                 this.qr = null;
                 this.phase = 'syncing';
@@ -694,7 +736,10 @@ export class Account extends RpcTarget {
               if (typeof h.progress === 'number') this.historyProgress = h.progress;
               this.host.note(`history chunk: ${h.messages?.length ?? 0} msgs, progress ${h.progress ?? '-'}`, true);
             }
-            if (ev['messages.upsert']) this.sessionAdded += this.store.ingestMessages(ev['messages.upsert'].messages);
+            if (ev['messages.upsert']) {
+              arrivals.see(ev['messages.upsert'].messages, Date.now());
+              this.sessionAdded += this.store.ingestMessages(ev['messages.upsert'].messages);
+            }
             if (ev['messaging-history.set'] || ev['messages.upsert']) await guard();
             if (ev['lid-mapping.update']) this.store.addAlias(ev['lid-mapping.update'].lid, ev['lid-mapping.update'].pn);
             if (ev['contacts.upsert']) this.store.upsertContacts(ev['contacts.upsert']);
@@ -721,7 +766,9 @@ export class Account extends RpcTarget {
         }
         // a first link waits for WhatsApp's own "100%"; a plain pull just waits for quiet
         const historyDone = !opts.pairing || this.historyProgress === 100;
-        if (backlogDelivered && historyDone && now - lastActivity > opts.idleMs) void finish('idle');
+        if (backlogDelivered && historyDone && now - lastActivity > opts.idleMs) return void finish('idle');
+        // a busy number is never quiet that long, and would otherwise stay connected until maxMs
+        if (!opts.pairing && arrivals.caughtUp(now)) void finish('caught_up');
       }, 1000);
 
       connect();

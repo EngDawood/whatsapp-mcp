@@ -359,7 +359,8 @@ export class Store extends RpcTarget {
     lid = jidNormalizedUser(lid);
     pn = jidNormalizedUser(pn);
     const L = this.pj(lid), P = this.pj(pn);
-    this.sql.exec(`INSERT OR REPLACE INTO alias (cid, data) VALUES (?, ?)`, L, this.vault.seal({ lid, pn }, ALIAS));
+    // WhatsApp repeats mappings, contacts and group names on every pull; storing them again would only cost writes
+    if (this.aliases().get(lid) !== pn) this.sql.exec(`INSERT OR REPLACE INTO alias (cid, data) VALUES (?, ?)`, L, this.vault.seal({ lid, pn }, ALIAS));
     this.aliases().set(lid, pn);
     // fold anything already stored under the lid into the phone-number jid
     const sentAsLid = written(this.sql.exec(`DELETE FROM lid_senders WHERE sender = ?`, L)) > 0;
@@ -505,6 +506,7 @@ export class Store extends RpcTarget {
         const name = isPlaceholder(c.name) ? null : c.name;
         const notify = isPlaceholder(c.notify ?? c.verifiedName) ? null : (c.notify ?? c.verifiedName);
         const rec: ContactRec = { jid, name: name ?? prev?.name ?? null, notify: notify ?? prev?.notify ?? null };
+        if (prev && prev.name === rec.name && prev.notify === rec.notify) continue;
         this.sql.exec(`INSERT OR REPLACE INTO contacts (cid, data) VALUES (?, ?)`, cid, this.vault.seal(rec, CONTACT));
       }
     });
@@ -517,7 +519,9 @@ export class Store extends RpcTarget {
         const name = c.name ?? c.subject;
         if (!c.id || !name || isPlaceholder(name)) continue;
         const jid = this.norm(c.id) ?? c.id;
-        const rec = this.getChat(jid) ?? { jid, group: jid.endsWith('@g.us') ? 1 : 0 } as ChatRec;
+        const old = this.getChat(jid);
+        if (old?.name === name) continue;
+        const rec = old ?? { jid, group: jid.endsWith('@g.us') ? 1 : 0 } as ChatRec;
         rec.name = name;
         this.putChat(rec);
       }
@@ -785,6 +789,43 @@ export class Store extends RpcTarget {
       });
     }
     return out.sort((a, b) => b.last_ts - a.last_ts).slice(0, opts.limit);
+  }
+
+  /**
+   * Messages that arrived after a point, across every chat, most recently active chat first and each chat's latest
+   * `perChat` oldest first. The point is SQLite's rowid, which counts arrivals, so a backlog WhatsApp delivers late
+   * shows up once, where a timestamp would skip it. Without a point (or with one from before the store was emptied)
+   * it covers messages sent since `since`. Reactions are left out.
+   */
+  whatsNew(opts: { after?: number; since: number; perChat: number; maxChats: number }) {
+    const s = this.snapshot();
+    // the newest real message, not the newest row: taking back a reaction frees its rowid for the next message
+    const last = this.sql.exec<{ n: number }>(`SELECT rowid AS n FROM messages WHERE type != 'reaction' ORDER BY rowid DESC LIMIT 1`).toArray()[0]?.n ?? 0;
+    const after = opts.after !== undefined && opts.after <= last ? opts.after : undefined;
+    const groups: { cid: string; rec: ChatRec; n: number; last: number }[] = [];
+    const add = (cid: string, n: number, ts: number) => { const rec = s.chats.get(cid); if (rec && n) groups.push({ cid, rec, n, last: ts }); };
+    if (after !== undefined) {
+      for (const r of this.sql.exec<{ chat: string; n: number; last: number }>(
+        `SELECT chat, COUNT(*) AS n, MAX(ts) AS last FROM messages WHERE rowid > ? AND type != 'reaction' GROUP BY chat`, after,
+      ).toArray()) add(r.chat, r.n, r.last);
+    } else {
+      for (const [cid, st] of this.chatStats()) {
+        if (st.last < opts.since) continue;
+        const r = this.sql.exec<{ n: number; last: number }>(`SELECT COUNT(*) AS n, MAX(ts) AS last FROM messages WHERE chat = ? AND ts >= ? AND type != 'reaction'`, cid, opts.since).toArray()[0];
+        add(cid, r.n, r.last);
+      }
+    }
+    groups.sort((a, b) => b.last - a.last);
+    const nameOf = (rec: ChatRec) => this.nameOf(rec.jid, s).name;
+    const chats = groups.slice(0, opts.maxChats).map((g) => ({
+      jid: g.rec.jid, name: nameOf(g.rec), is_group: g.rec.group, count: g.n,
+      messages: this.sql.exec<MsgRow>(
+        `SELECT ${MSG_COLS} FROM messages WHERE chat = ? AND ${after !== undefined ? 'rowid > ?' : 'ts >= ?'} AND type != 'reaction' ORDER BY ts DESC, id DESC LIMIT ?`,
+        g.cid, after ?? opts.since, opts.perChat,
+      ).toArray().reverse().map((r) => this.toMsg(r, s)),
+    }));
+    const rest = groups.slice(opts.maxChats).map((g) => ({ name: nameOf(g.rec), count: g.n }));
+    return { last, fromCursor: after !== undefined, total: groups.reduce((n, g) => n + g.n, 0), chats, rest };
   }
 
   /**

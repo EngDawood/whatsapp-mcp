@@ -191,6 +191,7 @@ const js = String.raw`
       status.textContent = !j.paired ? 'WhatsApp is not linked. Stored messages are shown.'
         : j.lastFail && j.lastFail.reason === 'no_backlog_signal' ? 'WhatsApp stopped delivering new messages here (' + ago(j.lastFail.at) + '). Remove this device under Linked devices on your phone, then Unlink and scan again. Last good update ' + ago(j.lastPull) + '.'
         : j.lastFail ? 'Sync failed (' + j.lastFail.reason + ') ' + ago(j.lastFail.at) + '. Last good update ' + ago(j.lastPull) + '.'
+        : j.undecrypted ? j.undecrypted.n + ' messages could not be decrypted (' + ago(j.undecrypted.at) + '), so some are probably missing. If this stays, remove this device under Linked devices on your phone, then Unlink and scan again.'
         : 'Updated from WhatsApp ' + ago(j.lastPull);
       if (state.tab === 'chats' && !state.searching) renderChats();
     });

@@ -26,8 +26,8 @@ export async function chatsApi(request: Request, env: Env, url: URL): Promise<Re
     const { account, history: h } = await connect(env, { ...who, slot });
     switch (url.pathname) {
       case '/api/chats': {
-        const [chats, paired, lastPull, numbers] = await Promise.all([h.chatList(arg('q') || undefined, int('limit', 1000, 5000)), h.isPaired(), h.lastPull(), numbersOf(env, who)]);
-        return json({ chats, numbers, paired, lastPull, lastFail: (await account.linkInfo()).lastFail, transcribe: Boolean(env.AI) });
+        const [chats, paired, lastPull, link, numbers] = await Promise.all([h.chatList(arg('q') || undefined, int('limit', 1000, 5000)), h.isPaired(), h.lastPull(), account.linkInfo(), numbersOf(env, who)]);
+        return json({ chats, numbers, paired, lastPull, lastFail: link.lastFail, undecrypted: link.undecrypted, transcribe: Boolean(env.AI) });
       }
       case '/api/messages': {
         if (!arg('chat')) return json({ error: 'chat is required' }, 400);

@@ -651,5 +651,45 @@ check('today follows the zone, not UTC', zoneToday('Asia/Riyadh', Date.UTC(2026,
 check('adding days crosses months and years', addDays('2026-12-31', 1) === '2027-01-01' && addDays('2026-03-01', -1) === '2026-02-28');
 check('a bad date is refused', throws(() => zoneMidnight('18/11/2026', 'UTC')) && throws(() => addDays('nope', 1)));
 
+// ---------- what arrived since a cursor ----------
+{
+  const { sql } = makeSql();
+  initSchema(sql);
+  const st = new Store(sql, (fn) => fn(), vault);
+  const A = '966500000001@s.whatsapp.net', now = 1_800_000_000;
+  const msg = (id: string, ts: number) => ({ key: { id, remoteJid: A, fromMe: false }, messageTimestamp: ts, message: { conversation: id } }) as any;
+  const like = (emoji: string, at: number) => ({ key: { id: `r${at}`, remoteJid: A, fromMe: false }, messageTimestamp: at, message: { reactionMessage: { key: { id: 'm1' }, text: emoji, senderTimestampMs: at * 1000 } } }) as any;
+  const o = { since: now - 3600, perChat: 5, maxChats: 5 };
+  st.ingestMessages([msg('m1', now)]);
+  st.ingestMessages([like('👍', now + 1)]);
+  const r1 = st.whatsNew(o);
+  check('reactions are left out', r1.total === 1 && r1.chats[0].messages.length === 1, r1);
+  st.ingestMessages([like('', now + 2)]); // taken back: SQLite gives its row number to the next message
+  st.ingestMessages([msg('m2', now + 3)]);
+  const r2 = st.whatsNew({ ...o, after: r1.last });
+  check('a reaction taken back does not hide the next message', r2.total === 1 && r2.chats[0].messages[0].id === 'm2', r2);
+  const r3 = st.whatsNew({ ...o, after: 9999 });
+  check('a cursor from before the store was emptied falls back to the time window', !r3.fromCursor && r3.total === 2, r3);
+}
+
+// ---------- repeats from WhatsApp cost no writes ----------
+{
+  const { db, sql } = makeSql();
+  initSchema(sql);
+  const st = new Store(sql, (fn) => fn(), vault);
+  const send = (name: string) => {
+    st.upsertChatNames([{ id: '1203630000@g.us', subject: name }]);
+    st.upsertContacts([{ id: '966500000001@s.whatsapp.net', name }]);
+    st.addAlias('555@lid', '966500000001@s.whatsapp.net');
+  };
+  const writes = () => (db.prepare('SELECT total_changes() n').get() as any).n as number;
+  send('One');
+  const before = writes();
+  send('One');
+  check('the same names again write nothing', writes() === before, writes() - before);
+  send('Two');
+  check('a changed name is still saved', st.chatName('1203630000@g.us') === 'Two' && st.chatName('966500000001@s.whatsapp.net') === 'Two');
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);
