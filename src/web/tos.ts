@@ -3,9 +3,7 @@
  * personal server, it comes with no warranty, and WhatsApp doesn't sanction how it works. Not legal
  * advice. If you run your own copy for anyone but yourself, have someone qualified read this first.
  */
-import { esc, page, xLink } from './ui.js';
-
-const REPO = 'https://github.com/finereli/whatsapp-mcp';
+import { REPO, esc, page, xLink } from './ui.js';
 
 export function tosPage(operator?: string, hosted = false, contact?: string) {
   const who = hosted

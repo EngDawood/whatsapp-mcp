@@ -4,6 +4,8 @@ import { pairApi } from '../src/web/pair-api.ts';
 import { guidePage, guideText } from '../src/web/guide-page.ts';
 import { llmsTxt, landingPage } from '../src/web/landing.ts';
 import { pairPage } from '../src/web/pages.ts';
+import { privacyPage } from '../src/web/privacy.ts';
+import { tosPage } from '../src/web/tos.ts';
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail?: unknown) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' -> ' + JSON.stringify(detail)}`); if (!ok) failed++; };
@@ -47,6 +49,7 @@ const O = 'https://wa.example.test';
 const all = [guidePage(O), guideText(O), llmsTxt(O, false)];
 check('the guides leave no placeholder unfilled', all.every((s) => !/\{(name|key|mcp|signIn|signInShort)\}/.test(s)));
 check('the guides name the OAuth endpoint, never /connect', all.every((s) => s.includes(`${O}/mcp`) && !s.includes(`${O}/connect`)));
+check('no public page names or links to upstream\'s author', ![landingPage(O), privacyPage(), tosPage(), pairPage('t', null), ...all].some((p) => /finereli/i.test(p)));
 check('the front page links to the guide', landingPage(O).includes('href="/guide"'));
 const script = /<script>([\s\S]*)<\/script>/.exec(pairPage('t', null))![1];
 check('the dashboard script parses', (() => { try { new Function(script); return true; } catch { return false; } })());

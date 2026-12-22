@@ -1,5 +1,5 @@
 /** The pages a person sees while signing in and linking their phone. */
-import { esc, page, xLink } from './ui.js';
+import { REPO, esc, page, xLink } from './ui.js';
 
 export function messagePage(title: string, text: string, status?: { href: string; label: string }) {
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
@@ -42,7 +42,7 @@ export function fullPage(limit: number, contact?: string, email = '') {
 <h1>Full for now</h1>
 <p>${fullLine(limit)}</p>
 ${waitlistForm('sign-in', email)}
-<p>${contact ? `Questions? I'm ${xLink(contact)} on X. ` : ''}You can also run your own copy, which has no limit. <a href="https://github.com/finereli/whatsapp-mcp">The setup guide</a> takes a few minutes.</p>
+<p>${contact ? `Questions? I'm ${xLink(contact)} on X. ` : ''}You can also run your own copy, which has no limit. <a href="${REPO}">The setup guide</a> takes a few minutes.</p>
 <p class="muted"><a href="/">Back</a></p>`, { css: waitlistCss });
 }
 
@@ -228,7 +228,7 @@ function rejectedScreen(s) {
   if (!screen('rejected',
     '<h1>Your history is too big for this service</h1>' +
     '<p>WhatsApp sent more than this service takes (' + lim + '). Nothing was kept: what arrived has been deleted and your phone is unlinked.</p>' +
-    '<p>You can run your own copy, which has no limit: <a href="https://github.com/finereli/whatsapp-mcp">the setup guide</a> takes a few minutes.' + dm + '</p>' +
+    '<p>You can run your own copy, which has no limit: <a href="${REPO}">the setup guide</a> takes a few minutes.' + dm + '</p>' +
     '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my account</button><a href="/signout">Sign out</a></div></div>')) return;
   wireErase();
 }
