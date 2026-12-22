@@ -28,6 +28,14 @@ export function limitsOf(env: AuthEnv): Limits {
   return { messages: num(env.MAX_MESSAGES, many ? DEFAULT_MESSAGES : 0), bytes: num(env.MAX_DB_MB, many ? DEFAULT_MB : 0) * 1024 * 1024 };
 }
 
+const DEFAULT_SENDS = 30;
+/**
+ * How many messages may be sent in 24 hours; 0 means sending is off, which it is unless ALLOW_SENDING is "true".
+ * Single-user only: an unofficial client that sends is what gets numbers banned, so it is the owner's own risk to take.
+ */
+export const sendLimitOf = (env: AuthEnv): number =>
+  serverMode(env) === 'single' && env.ALLOW_SENDING === 'true' ? num(env.SEND_DAILY_LIMIT, DEFAULT_SENDS) : 0;
+
 /** What to do about an account of this size: turn it away while it is being linked, or stop adding to it afterwards. */
 export function verdict(now: { messages: number; bytes: number }, lim: Limits, linking: boolean): 'reject' | 'pause' | null {
   const over = (lim.messages > 0 && now.messages > lim.messages) || (lim.bytes > 0 && now.bytes > lim.bytes);

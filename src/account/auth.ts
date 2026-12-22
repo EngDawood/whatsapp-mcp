@@ -31,6 +31,10 @@ export interface AuthEnv {
   MCP_BEARER_TOKEN?: string;
   /** "true" to run for many people, signing in through the login service. Many-user mode has to be asked for. */
   OPEN_SIGNUP?: string;
+  /** "true" turns on the sending tools (single-user only). Off otherwise. See sendLimitOf in limits.ts. */
+  ALLOW_SENDING?: string;
+  /** Most messages sent in 24 hours when sending is on. Default 30. */
+  SEND_DAILY_LIMIT?: string;
   /** The login service that says who someone is and hands over their data key. Defaults to finereli's. */
   LOGIN_URL?: string;
   /** Most accounts the service will have (many-user mode). 0 or unset: no cap. */

@@ -1,8 +1,8 @@
 # whatsapp-mcp
 
-A read-only MCP server over my WhatsApp Business chats. It runs on my Cloudflare Workers Paid account at `https://whatsapp-mcp.engdawood.workers.dev`, and my assistants (Meta Muse, Claude) use it for an end-of-day summary, reminders about customers waiting on a reply, and notes about customers.
+An MCP server over my WhatsApp Business chats, read-only unless sending is turned on (`ALLOW_SENDING`, off by default). It runs on my Cloudflare Workers Paid account at `https://whatsapp-mcp.engdawood.workers.dev`, and my assistants (Meta Muse, Claude) use it for an end-of-day summary, reminders about customers waiting on a reply, and notes about customers.
 
-The server is a linked device, like WhatsApp Web. It reads and searches the history and keeps notes on its own side. It cannot send, mark as read, edit or delete anything on WhatsApp.
+The server is a linked device, like WhatsApp Web. It reads and searches the history and keeps notes on its own side. It cannot mark as read, edit or delete anything on WhatsApp, and it can send only when `ALLOW_SENDING` is on (see [Sending](#sending)).
 
 ## How it works
 
@@ -12,7 +12,7 @@ Everything lives in one Durable Object's SQLite database, sealed with a key that
 
 ## What it guarantees, and what it doesn't
 
-**It only reads.** No tool sends, edits or deletes anything in WhatsApp.
+**It only reads, unless sending is on.** With `ALLOW_SENDING` off no tool sends anything. No tool ever edits or deletes anything in WhatsApp.
 
 **Stored data is encrypted at rest.**
 - The account has a random 32-byte data key. It seals everything I own: message text, chat and contact names, saved names, notes and WhatsApp's session keys.
@@ -24,14 +24,17 @@ Everything lives in one Durable Object's SQLite database, sealed with a key that
 **It is not end-to-end encryption.**
 - While a request runs, the server has the key in memory and works with messages in plain text.
 - Whatever an assistant reads goes to the company that runs the assistant.
-- Files sent by customers can contain instructions aimed at the assistant (prompt injection). The server can't send anything, but other tools the assistant has can, so treat what is inside customer files as untrusted.
+- Files sent by customers can contain instructions aimed at the assistant (prompt injection). Other tools the assistant has can send things, and so can this server when `ALLOW_SENDING` is on, so treat what is inside customer files as untrusted.
 
 **Lose the password and the stored copy is gone.** Nobody can reset it. The messages are still in WhatsApp: relink and import what WhatsApp sends.
+
+**Dashboard.** `/` shows the linked number, the last sync (and why it failed, if it did), what is stored, and every app that signed in, each with a Disconnect button. Apps using the fixed `/connect` token are not listed; rotate `MCP_BEARER_TOKEN` to cut them off. `/guide` has the steps for connecting each assistant.
 
 **Delete everything.** "Delete my data" on the dashboard unlinks WhatsApp, erases messages, names, notes, keys and the account, and disconnects every assistant.
 
 **WhatsApp discourages this.** The server speaks the WhatsApp Web protocol through Baileys, an unofficial library, which WhatsApp's terms don't allow. Bans mostly hit sending (bulk, cold outreach, status uploads from servers); a read-only device that logs in rarely is in the lowest-risk group, but the risk is not zero and Meta publishes no thresholds. To keep it low:
-- Keep it read-only. Never add sending, read receipts or presence.
+- Keep `ALLOW_SENDING` off unless you need it. With it on, send few messages, only to people already in a conversation, and never the same text to many chats.
+- Never add read receipts or presence.
 - Keep logins rare (the 30-minute window above).
 - Relink only when needed; each QR pairing registers a new device.
 - Keep the phone online and the Business app updated. Linked devices are dropped after about 14 days without the phone.
@@ -126,9 +129,26 @@ Workers Paid is required: the first history import needs more CPU than the free 
 
 **Relinking.** If the phone says the device was removed, ask the assistant to run `relink`, or open `/setup` and choose "Unlink and scan again". Stored messages are kept.
 
+## Sending
+
+Off by default. To turn it on, set `"ALLOW_SENDING": "true"` in `wrangler.jsonc` and deploy, then reconnect the assistant so it sees the new tools. Set it back to `"false"` and deploy to take the tools away.
+
+1. `prepare_message` (text, a photo or a document, optionally quoting a message) or `prepare_reaction` makes a draft and shows who it goes to and what it says. WhatsApp is not contacted.
+2. `send_prepared` sends that draft, once, within 15 minutes.
+
+What the server enforces:
+- Only chats that already have messages here, direct or group. A first message to someone has to come from the phone.
+- At most `SEND_DAILY_LIMIT` sends in any 24 hours (30), failed tries included.
+- A draft is sent at most once, even if the call is repeated. If WhatsApp never confirms, it says so and does not try again; look at the phone.
+- Files come from a public `https` link, up to 16 MB. The file is downloaded when the draft is made and again when it is sent, and a file that changed in between is refused. JPEG and PNG go as photos, everything else as a document.
+
+What it can't enforce: **the approval is the assistant's to ask for.** It is told to show you the draft and wait for a yes, but nothing stops an assistant from calling both tools itself, for example after reading a customer message written to trick it. Keep your assistant app's own confirmation on for `send_prepared`; the tool is marked as destructive so apps ask. A leaked `MCP_BEARER_TOKEN` can send too.
+
+Each send logs in to WhatsApp if no session is open, so it adds to the number of logins.
+
 ## Chat viewer
 
-`/chats` is a read-only, WhatsApp-style view of the stored history in the browser: the chat list, conversations with replies, inline photos and voice notes with a **Transcribe** button under each voice note not yet transcribed, search across every message, and a "Waiting on me" tab. Its only actions are "check WhatsApp now" and transcribing; nothing is sent to WhatsApp. It uses the dashboard sign-in, a 14-day cookie, so anyone holding that browser session can read the messages. Sign out on shared machines.
+`/chats` is a read-only, WhatsApp-style view of the stored history in the browser: the chat list, conversations with replies, inline photos and voice notes with a **Transcribe** button under each voice note not yet transcribed, search across every message, and a "Waiting on me" tab. Its only actions are "check WhatsApp now" and transcribing; nothing is sent to WhatsApp from this page, whatever `ALLOW_SENDING` says. It uses the dashboard sign-in, a 14-day cookie, so anyone holding that browser session can read the messages. Sign out on shared machines.
 
 ## Tools
 
@@ -146,6 +166,9 @@ Workers Paid is required: the first history import needs more CPU than the free 
 | `update_note` | Mark a note done, change its text or reminder day, or delete it. |
 | `get_media` | Fetch the photo, voice note, video or document behind a message. A PDF's first 3 pages come back as pictures; PDFs, Office files and videos also get a 15-minute download link. |
 | `transcribe_audio` | Voice notes to text, kept with the message. Up to 20 per call. |
+| `prepare_message` | Only with `ALLOW_SENDING`. Draft a text, photo or document, optionally as a quoted reply. Sends nothing. |
+| `prepare_reaction` | Only with `ALLOW_SENDING`. Draft an emoji reaction. Sends nothing. |
+| `send_prepared` | Only with `ALLOW_SENDING`. Send one draft, once. |
 | `unnamed_chats` | Chats known only by number, busiest first, with the last thing the other person said. |
 | `set_contact_names` | Save names for phone numbers. Names stick to the number, so they show in groups too. |
 | `sync_now` | Pull new messages right now. |
@@ -158,14 +181,14 @@ The MCP `instructions` string and each tool's `description` in `src/mcp/server.t
 
 # For agents, and anyone changing the code
 
-`AGENTS.md` holds the rules every change must keep (read-only, single-user, everything sealed, no content in logs) and where each piece of shared behaviour lives. Read it first. This part explains how the code works.
+`AGENTS.md` holds the rules every change must keep (read-only unless sending is on, single-user, everything sealed, no content in logs) and where each piece of shared behaviour lives. Read it first. This part explains how the code works.
 
 ## Shape of the thing
 
 ```
 MCP client ──OAuth──> Worker (src/index.ts)
                         ├─ /mcp ──────> src/mcp/server.ts: tools, one McpServer per request
-                        └─ /, /setup, /login, /authorize, /chats, /api/*, /pair/*, /debug  (src/web/routes.ts)
+                        └─ /, /setup, /login, /authorize, /chats, /guide, /api/*, /pair/*, /debug  (src/web/routes.ts)
                                    │ RPC: open(key), then the call
                                    v
               WhatsAppStore (Durable Object, src/whatsapp/whatsapp-do.ts, named "owner")
@@ -205,10 +228,12 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/whatsapp/translate.ts` | WhatsApp's wire format to plain events (message, reaction, edit, delete), media refs, quoted replies. Pure. New message kinds go here. |
 | `src/whatsapp/auth-state.ts` | Baileys auth state on the Durable Object's SQLite, sealed. |
 | `src/whatsapp/media.ts`, `transcribe.ts` | Download and decrypt files from WhatsApp's CDN; voice notes to text: Groq, then Mistral, through AI Gateway, then Workers AI. |
+| `src/whatsapp/send.ts` | What a sent message is made of: fetching the file, encrypting and uploading it, the message content. `Account.prepareSend` and `sendDraft` decide what may go. |
 | `src/whatsapp/pdf-pages.ts`, `pdfium-wasm.ts` | A PDF's first pages as PNG pictures, with PDFium's WebAssembly (compiled at deploy by the `CompiledWasm` rule). |
 | `src/whatsapp/health.ts` | The daily health check's verdict from the keyless pull state. Pure. |
 | `src/whatsapp/phone.ts` | Phone numbers in any format to WhatsApp jids. |
 | `src/store/store.ts` | Schema, applying events, every query, search, notes, `unanswered` and `digest`, the legacy migration. |
+| `src/store/outbox.ts` | Drafts and sent messages: single use, the 24-hour count, copies for redelivery. |
 | `src/store/names.ts` | Who a chat or sender is: one ranking, returns `{ name, numberOnly }`. |
 | `src/store/search-index.ts` | Word folding (`fold`, `core`, Arabic normalisation) and the keyed Bloom filters. |
 | `src/history/history.ts` | The reader: which chat a name means, when to pull (`FRESH`), default windows (`WINDOW`), paging cursors. |
@@ -217,6 +242,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/mcp/bearer.ts` | Optional static Bearer auth on `/connect` (single-user only), bearer-only; `/mcp` stays OAuth-only. |
 | `src/web/routes.ts`, `pair-api.ts`, `chats-api.ts`, `guard.ts` | Pages and sign-in, the pairing calls, the chat viewer's API, who is asking. |
 | `src/web/chats-page.ts` | The chat viewer at `/chats`. |
+| `src/web/guide-page.ts`, `connect-guides.ts` | `/guide` and `/guide.txt`: dated steps for adding the server to each assistant. |
 | `src/web/pages.ts`, `landing.ts`, `privacy.ts`, `tos.ts`, `ui.ts`, `brand.ts`, `http.ts`, `seats.ts` | HTML and helpers. `ui.ts` has the shared design tokens. |
 | `src/platform/ws-shim.ts`, `lru-shim.ts`, `polyfills.ts` | Make Baileys run on workerd. `wasm.d.ts` types `.wasm` imports. |
 | `scripts/vendor-bridge.mjs` | Extracts the wasm from Baileys' Rust bridge and patches its loader. Runs on `npm ci`. |
@@ -245,6 +271,7 @@ All in the Durable Object's SQLite (`src/store/store.ts`). "Sealed" means a `Vau
 - `chat_stats`: per-chat count and newest timestamp, kept by triggers, so counting never scans. Don't use `INSERT OR REPLACE` on `messages`; a replace skips delete triggers.
 - `search_blocks`: the search filters.
 - `notes(id, chat, created, due, done, data)`: `chat` is a pid and `data` the sealed text; `due` and `done` stay readable so reminders can be listed without the key's help in SQL.
+- `outbox(id, wa, state, created, tried, data)`: drafts and sent messages. `wa` is WhatsApp's message id; `data` is the sealed content and, once built, the encoded message, which `getMessage` returns when a recipient's phone couldn't decrypt it. Kept two weeks.
 
 A new table that holds user content stores a `vault.pid` for anything it indexes and a sealed blob for the rest, with its own AAD letter (constants at the top of `store.ts`).
 
@@ -288,6 +315,8 @@ Durable Object SQLite bills rows read and written, and a write costs about a tho
 | `MCP_BEARER_TOKEN` | secret, optional | A fixed Bearer token for `/connect`, for clients that can't do OAuth. 32+ characters. Single-user only; no expiry, rotate to revoke. `/mcp` stays OAuth-only. |
 | `TIMEZONE` | var | `Asia/Riyadh`. Wins over the zone saved at sign-up. |
 | `DEFAULT_COUNTRY_CODE` | var | `966`. For numbers saved without a country code. |
+| `ALLOW_SENDING` | var | `false`. `true` adds the sending tools; single-user only. |
+| `SEND_DAILY_LIMIT` | var, optional | `30`. Most sends in 24 hours; `0` turns sending off. |
 | `AI` | Workers AI binding | Set. Turns on `transcribe_audio`. |
 | `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | `send_email` binding and vars, optional | Email for the daily health check. Needs Email Routing on the sending domain and `ALERT_TO` verified there. Without them the check only logs. |
 | `TRANSCRIBE_MODEL` | var, optional | `groq/whisper-large-v3,mistral/voxtral-mini-latest`: tried in order through AI Gateway, then Workers AI. A `@cf/...` id, or unset (`@cf/openai/whisper-large-v3-turbo`), keeps audio on Workers AI. |

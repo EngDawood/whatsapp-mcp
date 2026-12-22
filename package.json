@@ -25,7 +25,7 @@
     "typescript": "^7.0.2",
     "wrangler": "^4.151.1"
   },
-  "description": "A read-only MCP server over your own WhatsApp history, running on Cloudflare Workers.",
+  "description": "An MCP server over your own WhatsApp history, running on Cloudflare Workers.",
   "license": "MIT",
   "repository": {
     "type": "git",

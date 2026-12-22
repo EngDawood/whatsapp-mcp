@@ -4,6 +4,7 @@
  */
 
 import { baseCss, copyScript, esc, iconLinks, xLink } from './ui.js';
+import { guideShortLines } from './guide-page.js';
 import { fullLine, waitlistCss, waitlistForm } from './pages.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
@@ -32,11 +33,13 @@ const SCENE = { q: 'When did Dana say the flights were booked?', found: 'Searche
 const STATUS = 'Searching WhatsApp messages...';
 
 /** What an assistant reads when someone pastes "set this up for me". Plain text, no markup. */
-export function llmsTxt(origin: string, hosted: boolean, full = false): string {
+export function llmsTxt(origin: string, hosted: boolean, full = false, sends = false): string {
   const mcp = `${origin}/mcp`;
   return `# WhatsApp MCP
 
-A read-only MCP server that lets an AI assistant search and read the user's own WhatsApp messages. It cannot send, edit or delete anything. Open source: ${REPO}
+${sends
+  ? "An MCP server that lets an AI assistant search and read the user's own WhatsApp messages, and send messages the user approves. It cannot edit or delete anything."
+  : "A read-only MCP server that lets an AI assistant search and read the user's own WhatsApp messages. It cannot send, edit or delete anything."} Open source: ${REPO}
 ${hosted && full ? `
 ## Full right now
 
@@ -49,13 +52,10 @@ The MCP endpoint is ${mcp} (streamable HTTP, OAuth with dynamic client registrat
 Walk the user through these steps. They have to do the first one themselves, in a browser. Do not ask for their password or paste their messages anywhere.
 
 1. Open ${origin} and ${hosted ? 'choose "Get started". Sign in with Google, then' : 'sign in with the password set for this server, then'} scan the QR code with WhatsApp on their phone (Settings, Linked Devices, Link a Device). The first link imports their history, which takes a minute or two.
-2. Add ${mcp} to you as a remote MCP server (some apps call it a custom connector) and sign in when asked.
-   - Claude on the web or desktop: Settings, Connectors, add a custom connector with that URL.
-   - Claude Code: run  claude mcp add --transport http whatsapp ${mcp}  and then type /mcp to sign in.
-   - ChatGPT: Settings, Connectors, add a custom MCP server with that URL (it may need developer mode).
-   - Grok and other apps: add it as a remote MCP server or connector with that URL.
-   Menus change between apps and versions. If they can't find it, tell them to look for "connectors", "MCP" or "custom tools".
-3. Once connected you have these tools: list_chats, get_messages, search_messages (give it several queries at once), unnamed_chats, set_contact_names, sync_now, link_status, relink.
+2. They add ${mcp} in your app as a remote MCP server and sign in the same way. Before giving them steps, read ${origin}/guide.txt: it has dated, checked steps for each app, and the mistakes people make. Short versions:
+${guideShortLines(origin, hosted)}
+   For ChatGPT, OpenAI's help center only lists Business, Enterprise and Edu, so on Plus or Pro the option may be missing or load no tools. The ChatGPT desktop app's Settings, MCP servers is Codex: it only works on that computer, not on chatgpt.com, the phone or in scheduled tasks. These menus change often. If what the user sees doesn't match, read the app's own docs (linked from ${origin}/guide.txt) instead of guessing, and don't have them build a plugin or a custom app to wrap this server.
+3. Check that it worked by calling link_status. If you can't see that tool, it isn't connected, whatever the app shows. Once it is, you have these tools: list_chats, get_messages, search_messages (give it several queries at once), unnamed_chats, set_contact_names, sync_now, link_status, relink.
 
 ## Be straight with the user about
 
@@ -70,7 +70,7 @@ ${hosted ? '- It is a free beta with limited seats, and each account has a size 
  * `signupLimit` and `maxMessages` are the caps in force, 0 for none. `contact` is the operator's X handle.
  * `full` means every seat is taken: the page says so up front and offers the waitlist instead of a signup.
  */
-export function landingPage(origin: string, hosted = false, caps: { signupLimit?: number; maxMessages?: number; contact?: string; full?: boolean } = {}): string {
+export function landingPage(origin: string, hosted = false, caps: { signupLimit?: number; maxMessages?: number; contact?: string; full?: boolean; sends?: boolean } = {}): string {
   const full = hosted && Boolean(caps.full);
   const mcp = `${origin}/mcp`;
   const claudeCode = `claude mcp add --transport http whatsapp ${mcp}`;
@@ -80,7 +80,7 @@ export function landingPage(origin: string, hosted = false, caps: { signupLimit?
   const host = new URL(origin).host;
   const pasteMessage = `Set up WhatsApp for me via ${host}. Read ${origin}/llms.txt and walk me through it.`;
   const first = SCENE;
-  const description = `${subline} Read-only, stored encrypted, open source.`;
+  const description = `${subline} ${caps.sends ? 'Stored' : 'Read-only, stored'} encrypted, open source.`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -214,7 +214,7 @@ footer p { margin: 0; max-width: none; }
         ${AGENTS.map((a) => `<button class="agent" type="button" data-name="${esc(a.name)}" data-url="${esc(a.url)}">${a.icon}${esc(a.name)}</button>`).join('\n        ')}
       </div>
       <p class="hint" id="hint" role="status"></p>
-      <p class="muted paste">Click one, then paste into the chat.</p>
+      <p class="muted paste">Click one to copy the setup message, then paste it into a chat with that assistant.</p>
     </div>
   </div>
 
@@ -235,13 +235,13 @@ footer p { margin: 0; max-width: none; }
   <ol class="steps">
     <li>
       <h2>${hosted ? 'Sign up and link your phone' : 'Link your phone'}</h2>
-      <p>${hosted ? 'Sign in with Google, then scan' : "You'll scan"} a QR code, the same way you'd add WhatsApp Web. The first link imports your history, which takes a minute or two.</p>
+      <p>${hosted ? 'Sign in with Google, then scan' : "You'll scan"} a QR code, the same way you'd add WhatsApp Web. The first time you link your WhatsApp account, it takes a minute or two to import your old messages.</p>
     </li>
     <li>
       <h2>Connect your assistant</h2>
       <p>Add this address as an MCP server (ChatGPT calls it a connector) and sign in when it asks:</p>
       <div class="cmd"><code id="cmd">${esc(mcp)}</code><button id="copy" type="button">Copy</button></div>
-      <p class="muted alt">In Claude Code: <code>${esc(claudeCode)}</code>, then type <code>/mcp</code>. Grok and any other client that speaks MCP work the same way.</p>
+      <p class="muted alt">In Claude Code, run <code>${esc(claudeCode)}</code>, then type <code>/mcp</code>. <a href="/guide">Steps for ChatGPT, Claude, Codex, Grok and others</a>.</p>
     </li>
   </ol>
 
@@ -249,22 +249,24 @@ footer p { margin: 0; max-width: none; }
     <div>
       <h2>What you can count on</h2>
       <ul class="facts yes">
-        <li><strong>It only reads.</strong>It can search and read your messages and remember names you give it. It can't send, edit or delete anything in WhatsApp.</li>
+        ${caps.sends
+          ? '<li><strong>It sends only in two steps.</strong>Your assistant prepares a message for you to check, then sends it. It can\'t edit or delete anything in WhatsApp.</li>'
+          : '<li><strong>It only reads.</strong>Your assistant can search and read your messages and remember names you give it. It can\'t send, edit or delete anything in WhatsApp.</li>'}
         <li><strong>Your messages are stored encrypted.</strong>${hosted
           ? 'The key comes from your Google sign-in and is never stored next to your messages, so a leaked database, a stolen backup or a peek inside the hosting account shows only noise.'
           : 'The key is made from your password and never stored in the clear. Without the password the stored copy is unreadable to everyone, including anyone with access to the database. There is no master key.'}</li>
         <li><strong>You can check.</strong>The code is open source, and ${hosted ? 'you can run your own copy for the price of a Cloudflare account' : 'this is your own copy'}.</li>
-        <li><strong>You can leave.</strong>One button on your dashboard unlinks WhatsApp and erases everything.</li>
+        <li><strong>You can leave.</strong>To unlink WhatsApp and erase everything, press one button on your dashboard.</li>
       </ul>
     </div>
     <div>
-      <h2>What we don't promise</h2>
+      <h2>Worth knowing</h2>
       <ul class="facts">
-        <li><strong>It isn't end-to-end encryption.</strong>While your assistant is reading, the server sees your messages in plain text, and your assistant's provider sees whatever it reads.${hosted ? ' Whoever runs this service could in principle work out your key and read your messages. We don\'t, and the code is open source so you can check, but it is a promise and not a lock. If that matters, run your own copy, where the key is a password only you know.' : ''}</li>
+        <li><strong>It isn't end-to-end encryption.</strong>While your assistant is reading, your messages are in plain text on the server, and your assistant's provider sees whatever it reads.${hosted ? ' Whoever runs this service could in principle work out your key and read your messages. We don\'t, and the code is open source so you can check, but it is a promise and not a lock. If that matters, run your own copy, where the key is a password only you know.' : ''}</li>
         ${hosted
           ? '<li><strong>Your copy can disappear.</strong>Your messages are still in WhatsApp. This is only a copy, so if it is ever lost you link again and it imports what WhatsApp sends.</li>'
-          : '<li><strong>A lost password can\'t be reset.</strong>Your messages are still in WhatsApp. This is only a copy, so you link again and it imports what WhatsApp sends.</li>'}
-        <li><strong>WhatsApp discourages this.</strong>It connects the way WhatsApp Web does, through an unofficial library, which WhatsApp's terms discourage. There is a small chance WhatsApp restricts the account, so use it on your own account, read-only.</li>
+          : '<li><strong>A lost password can\'t be reset.</strong>This is only a copy, and your messages are still in WhatsApp. Link again and you\'ll get back whatever history WhatsApp sends.</li>'}
+        <li><strong>WhatsApp discourages this.</strong>It connects the way WhatsApp Web does, through an unofficial library, which WhatsApp's terms discourage. ${caps.sends ? 'Sending raises the chance that WhatsApp restricts the account' : 'There is a small chance WhatsApp restricts the account, so use it on your own account, read-only'}.</li>
         ${hosted && (caps.signupLimit || caps.maxMessages)
           ? `<li><strong>Spots are limited.</strong>${[caps.signupLimit ? `This service takes ${caps.signupLimit.toLocaleString()} people` : '', caps.maxMessages ? `${caps.signupLimit ? ' and ' : 'It takes '}accounts of up to ${caps.maxMessages.toLocaleString()} messages` : ''].join('')}. Anything bigger can run its own copy${caps.contact ? `, or message ${xLink(caps.contact)} on X` : ''}.</li>`
           : ''}
