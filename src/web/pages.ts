@@ -103,11 +103,45 @@ const pairCss = `
 .section { margin-top: 34px; }
 .quiet { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--rule); }
 .quiet .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+
+/* the dashboard: a card for the linked phone (status on top, its actions below), then the agents */
+:root { --card: #ffffff; --soft: #f6f8f9; --ok-bg: #dcefe5; --ok-ink: #0b5d4b; --warn-bg: #fbeed8; --warn-ink: #7a4a0b; --busy-bg: #e1e9f5; --busy-ink: #1d4a85; }
+@media (prefers-color-scheme: dark) { :root { --card: #16232c; --soft: #132029; --ok-bg: #1d3d31; --ok-ink: #8fe0bf; --warn-bg: #3b2e17; --warn-ink: #f2c98a; --busy-bg: #1b2b40; --busy-ink: #a9c6f0; } }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; }
+.card-body { padding: 16px 18px; display: grid; gap: 12px; }
+.card-body p { margin: 0; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.label { font-weight: 650; font-size: 1.1rem; line-height: 1.3; overflow-wrap: anywhere; }
+.phone { font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--ink); opacity: .85; }
+.pill { flex: none; font-size: .8rem; font-weight: 650; border-radius: 999px; padding: 4px 10px; }
+.pill.ok { background: var(--ok-bg); color: var(--ok-ink); } .pill.warn { background: var(--warn-bg); color: var(--warn-ink); } .pill.busy { background: var(--busy-bg); color: var(--busy-ink); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 8px; }
+.stats .k { display: block; font-size: .82rem; color: var(--muted); } .stats .v { font-weight: 550; font-variant-numeric: tabular-nums; }
+.meter { height: 6px; border-radius: 99px; background: var(--rule); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--action); border-radius: 99px; transition: width .6s ease; }
+.meter.wait i { width: 35%; animation: slide 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .meter i { transition: none; } .meter.wait i { animation: none; } }
+.card-body .button { justify-self: start; }
+.warnline { border-left: 3px solid var(--warn-ink); padding-left: 12px; }
+.actions { display: flex; border-top: 1px solid var(--rule); background: var(--soft); }
+.actions > button { flex: 1; font: 550 .95rem/1 ui-sans-serif, system-ui, sans-serif; background: none; border: 0; padding: 15px 0; color: var(--ink); cursor: pointer; min-height: 44px; }
+.actions > button + button { border-left: 1px solid var(--rule); }
+.actions > button:hover { background: var(--fog); }
+.danger { color: var(--err) !important; }
+.actions.ask { flex-wrap: wrap; }
+.actions.ask span { flex: 1 1 100%; font-size: .92rem; padding: 12px 16px 4px; }
+.rows { background: var(--card); border: 1px solid var(--rule); border-radius: 14px; margin: 10px 0 14px; }
+.agent { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; min-height: 48px; }
+.agent + .agent { border-top: 1px solid var(--rule); }
+.aname { font-weight: 550; }
+.agent .ask { display: flex; gap: 14px; }
+.how-agent summary { cursor: pointer; font-weight: 600; color: var(--action); margin: 4px 0 10px; }
+.how-agent p { margin: 6px 0 0; }
 `;
 
 /** `req` is the base64 OAuth request to complete once linked, or null for the standalone /setup flow. */
 export function pairPage(token: string, req: string | null) {
-  return page('Link WhatsApp', `<div id="app" aria-live="polite"></div>`, {
+  return page('WhatsApp MCP', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
     script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)};\n${PAIR_JS}`,
   });
@@ -140,7 +174,8 @@ function qrScreen() {
     '<h1>Link your phone</h1>' +
     '<div class="link"><div class="qr" id="qr"><div class="qr-wait">Connecting to WhatsApp...</div></div>' +
     howto(['Open WhatsApp on your phone', 'Go to Settings, then Linked Devices', 'Tap Link a Device and scan this code']) + '</div>' +
-    '<p class="muted">The code refreshes by itself. <button class="text" id="switch" type="button">Use a phone number instead</button></p>')) return;
+    '<p class="muted">The code refreshes by itself. <button class="text" id="switch" type="button">Use a phone number instead</button></p>' + LEAVE)) return;
+  wireErase();
   el('switch').onclick = function () { mode = 'code'; shownCode = null; };
 }
 
@@ -148,10 +183,11 @@ function codeScreen() {
   var first = screen('code',
     '<h1>Link with a phone number</h1>' +
     '<div id="codeArea"><form id="f"><label for="phone">Your WhatsApp number, with country code</label>' +
-    '<input id="phone" inputmode="tel" autocomplete="tel" placeholder="+972 50 123 4567" required autofocus>' +
+    '<input id="phone" inputmode="tel" autocomplete="tel" placeholder="+ country code, then your number" required autofocus>' +
     '<p id="codeErr" class="err" role="alert" style="margin:10px 0 0"></p><button class="primary" type="submit">Get code</button></form></div>' +
-    '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>');
+    '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>' + LEAVE);
   if (!first) return;
+  wireErase();
   el('switch').onclick = function () { mode = 'qr'; };
   el('f').onsubmit = function (e) {
     e.preventDefault();
@@ -162,7 +198,10 @@ function codeScreen() {
         var chars = j.code.replace(/[^A-Za-z0-9]/g, '').split('');
         el('codeArea').innerHTML = '<div class="code" aria-label="Pairing code">' +
           chars.map(function (c, i) { return (i === 4 ? '<i></i>' : '') + '<span>' + c + '</span>'; }).join('') + '</div>' +
-          howto(['On your phone, open Settings, then Linked Devices', 'Tap Link a Device, then Link with phone number instead', 'Enter this code']);
+          '<p><button class="primary" id="copyCode" type="button">Copy code</button></p>' +
+          howto(['Copy the code, then open WhatsApp: Settings, then Linked Devices', 'Tap Link a Device, then Link with phone number instead', 'Paste or type the code']);
+        // linking on the same phone means switching to WhatsApp to enter it, so copying beats remembering 8 characters
+        wireCopy(el('copyCode'), chars.join(''));
       } else {
         el('codeErr').textContent = j.error || 'Could not get a code. Check the number and try again.';
         btn.disabled = false; btn.textContent = 'Get code';
@@ -194,66 +233,168 @@ function rejectedScreen(s) {
   wireErase();
 }
 
+// someone who never finishes linking can still leave
+var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
+
 function wireErase() {
   el('erase').onclick = function () {
-    el('relinkRow').innerHTML = '<span>Delete every message and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button>';
-    el('no').onclick = function () { view = ''; };
-    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Deleting...'; post('/pair/delete').then(function () { location.href = '/signout'; }); };
+    var row = el('relinkRow');
+    row.innerHTML = '<span>Delete every message and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button><span class="err" id="eraseErr" role="alert"></span>';
+    el('no').onclick = function () { row.parentNode.outerHTML = LEAVE; wireErase(); };
+    el('yes').onclick = function () {
+      var b = this; b.disabled = true; b.textContent = 'Deleting...';
+      post('/pair/delete').then(ok).then(function () { location.href = '/signout'; }).catch(function () {
+        b.disabled = false; b.textContent = 'Delete everything'; el('eraseErr').textContent = 'That didn\\'t work. Try again.';
+      });
+    };
   };
 }
 
-function doneScreen(s) {
-  if (REQ) { screen('finishing', '<h1>' + tickIcon + 'Linked</h1><p>Finishing sign-in...</p>'); return finish(); }
-  var cmd = 'claude mcp add --transport http whatsapp ' + location.origin + '/mcp';
-  if (!screen('done',
-    '<h1>' + tickIcon + 'WhatsApp is linked</h1>' +
-    '<p class="stat" id="summary"></p><p class="err" id="fullnote"></p><p class="muted" id="unnamed"></p>' +
-    '<p><a class="button" href="/chats">Open your chats</a></p>' +
-    '<div class="section"><h2>Connect your agent</h2>' +
-    '<p>In Claude Code, run this, then type <code>/mcp</code> and sign in:</p>' +
-    '<div class="cmd"><code id="cmd"></code><button id="copy" type="button">Copy</button></div>' +
-    '<p class="muted">Other MCP clients: point them at <code id="url"></code>.</p></div>' +
-    '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="relink" type="button">Unlink and scan again</button>' +
-    '<button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>')) { summarize(s); return; }
-  summarize(s);
-  el('cmd').textContent = cmd; el('url').textContent = location.origin + '/mcp';
-  el('copy').onclick = function () {
-    var b = el('copy');
-    function done(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy'; }, 1800); }
-    if (navigator.clipboard) navigator.clipboard.writeText(cmd).then(function () { done('Copied'); }, function () { done('Select it'); }); else done('Select it');
+// ---------- the dashboard: the linked phone, then the agents ----------
+// Phone numbers and agent names only ever go in as text (h() below), never as HTML.
+
+function h(tag, props, kids) {
+  var e = document.createElement(tag);
+  for (var k in props || {}) {
+    if (k === 'text') e.textContent = props[k];
+    else if (k === 'on') e.onclick = props[k];
+    else if (k === 'cls') e.className = props[k];
+    else e.setAttribute(k, props[k]);
+  }
+  (kids || []).forEach(function (c) { if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+  return e;
+}
+function ok(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+function wireCopy(b, value) {
+  var label = b.textContent;
+  b.onclick = function () {
+    function said(t) { b.textContent = t; setTimeout(function () { b.textContent = label; }, 1800); }
+    if (navigator.clipboard) navigator.clipboard.writeText(value).then(function () { said('Copied'); }, function () { said('Select it'); });
+    else said('Select it');
   };
-  el('relink').onclick = function () {
-    el('relinkRow').innerHTML = '<span>Unlink this phone? Your stored messages are kept.</span> <button class="primary" id="yes" type="button">Unlink</button> <button class="text" id="no" type="button">Cancel</button>';
-    el('no').onclick = function () { view = ''; };
-    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Unlinking...'; post('/pair/relink').then(function () { location.reload(); }); };
-  };
-  wireErase();
+  return b;
+}
+function copyRow(value) { return h('div', { cls: 'cmd' }, [h('code', { text: value }), wireCopy(h('button', { type: 'button', text: 'Copy' }), value)]); }
+function ago(ms) {
+  if (!ms) return 'Not yet';
+  var m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'Just now';
+  if (m < 60) return m + ' min ago';
+  if (m < 48 * 60) return Math.round(m / 60) + ' h ago';
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+function day(s) { return new Date(s * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+
+// a session also runs for a quick routine sync; only a first link or arriving history is an import
+function importing(s) { return s.running && (typeof s.progress === 'number' || !s.lastPull); }
+
+var asking = false; // a question is open on the card, so a refresh must not wipe it
+
+function dashboard(s) {
+  if (screen('dashboard', '<h1>WhatsApp MCP</h1><div id="card"></div><section class="section" aria-labelledby="agentsh"><h2 id="agentsh">Agents</h2><div id="agents"><p class="muted">Loading...</p></div></section>' + LEAVE)) {
+    asking = false; wireErase(); el('agents').parentNode.appendChild(howToConnect()); loadAgents();
+  }
+  if (!asking) el('card').replaceChildren(card(s));
 }
 
-function summarize(s) {
-  el('summary').textContent = fmt(s.messages) + ' messages from ' + fmt(s.chats) + ' chats are stored and ready.';
-  el('fullnote').innerHTML = s.full ? 'This account has reached the size limit for this service, so new messages are no longer being added.' + (s.contact ? ' Message <a href="https://x.com/' + s.contact + '" rel="noopener">@' + s.contact + '</a> on X.' : '') : '';
-  el('unnamed').textContent = s.unnamed ? fmt(s.unnamed) + ' chats are known only by phone number. Ask your agent to find their names in your contacts.' : '';
+function card(s) {
+  var body = h('div', { cls: 'card-body' }), busy = importing(s);
+  var pill = busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : ['Linked', 'ok'];
+  body.appendChild(h('div', { cls: 'card-head' }, [
+    h('div', {}, [h('div', { cls: 'label', text: 'Your WhatsApp' }), s.phone ? h('div', { cls: 'phone', dir: 'ltr', text: s.phone }) : null]),
+    h('span', { cls: 'pill ' + pill[1], text: pill[0] })]));
+  if (busy) {
+    var pct = typeof s.progress === 'number' ? s.progress : null;
+    body.appendChild(h('div', { cls: 'meter' + (pct === null ? ' wait' : '') }, [h('i', pct === null ? {} : { style: 'width:' + Math.max(4, pct) + '%' })]));
+    body.appendChild(h('p', { cls: 'muted', text: s.messages ? fmt(s.messages) + ' messages from ' + fmt(s.chats) + ' chats so far' + (pct === null ? '' : ' (' + pct + '%)') : 'Waiting for WhatsApp to send your history...' }));
+    body.appendChild(h('p', { cls: 'muted', text: 'You can close this page. The import keeps going in the background.' }));
+  } else {
+    body.appendChild(h('div', { cls: 'stats' }, [['Last sync', ago(s.lastPull)], ['Messages', fmt(s.messages || 0)], ['Chats', fmt(s.chats || 0)]].map(function (x) {
+      return h('div', {}, [h('span', { cls: 'k', text: x[0] }), h('span', { cls: 'v', text: x[1] })]);
+    })));
+    if (s.lastFail) body.appendChild(h('p', { cls: 'warnline', text: s.lastFail.reason === 'no_backlog_signal'
+      ? 'WhatsApp stopped delivering new messages here. On your phone, remove this device under Linked Devices, then use "Unlink and scan again" below. Stored messages are kept.'
+      : 'The latest sync failed (' + s.lastFail.reason + ', ' + ago(s.lastFail.at) + '), so newer messages may be missing.' }));
+    if (s.full) body.appendChild(h('p', { cls: 'warnline' }, ['This account has reached the size limit, so new messages are no longer being added.', s.contact ? h('span', {}, [' Message ', h('a', { href: 'https://x.com/' + s.contact, rel: 'noopener', text: '@' + s.contact }), ' on X.']) : null]));
+    if (s.unnamed) body.appendChild(h('p', { cls: 'muted', text: fmt(s.unnamed) + ' chats are known only by phone number. Ask your agent to find their names in your contacts.' }));
+  }
+  if (s.messages) body.appendChild(h('a', { cls: 'button', href: '/chats', text: 'Open your chats' }));
+
+  var actions = h('div', { cls: 'actions' });
+  function reset() { asking = false; dashboard(s); }
+  actions.appendChild(h('button', { type: 'button', cls: 'danger', text: 'Unlink and scan again', on: function () {
+    asking = true;
+    var q = h('span', { text: 'Unlink this phone? Your stored messages are kept.' });
+    var yes = h('button', { type: 'button', cls: 'danger', text: 'Unlink' });
+    yes.onclick = function () {
+      yes.disabled = true; yes.textContent = 'Unlinking...';
+      post('/pair/relink').then(ok).then(function () { location.reload(); }).catch(function () { yes.disabled = false; yes.textContent = 'Unlink'; q.textContent = 'That didn\\'t work. Try again?'; });
+    };
+    actions.className = 'actions ask';
+    actions.replaceChildren(q, yes, h('button', { type: 'button', text: 'Cancel', on: reset }));
+    yes.focus();
+  } }));
+  return h('article', { cls: 'card', 'aria-label': 'Your WhatsApp' }, [body, actions]);
+}
+
+function howToConnect() {
+  var url = location.origin + '/mcp';
+  return h('details', { cls: 'how-agent', id: 'how' }, [
+    h('summary', { text: 'Connect another agent' }),
+    h('p', { text: 'In Claude, ChatGPT or Grok, add this address as a connector, then sign in:' }), copyRow(url),
+    h('p', { text: 'In Claude Code, run this, then type /mcp and sign in:' }), copyRow('claude mcp add --transport http whatsapp ' + url),
+    h('p', {}, [h('a', { href: '/guide', text: 'Steps for ChatGPT, Claude, Codex, Grok and others' })]),
+  ]);
+}
+
+function loadAgents() {
+  get('/pair/agents').then(showAgents).catch(function () { if (el('agents')) el('agents').replaceChildren(h('p', { cls: 'muted', text: 'Could not load the list of agents. Reload to try again.' })); });
+}
+function showAgents(r) {
+  var box = el('agents');
+  if (!box) return;
+  box.textContent = '';
+  if (!r.agents.length) {
+    box.appendChild(h('p', { cls: 'muted' }, ['No agent has signed in yet. If an app says it\\'s connected and it isn\\'t listed here, it was probably added somewhere that never asks you to sign in. ', h('a', { href: '/guide', text: 'Steps for each app' }), '.']));
+    el('how').open = true; el('how').querySelector('summary').textContent = 'Connect an agent';
+  } else {
+    box.appendChild(h('div', { cls: 'rows' }, r.agents.map(agentRow)));
+  }
+  if (r.bearer) box.appendChild(h('p', { cls: 'muted', text: 'Apps that use the fixed token at /connect are not listed. To cut them off, change MCP_BEARER_TOKEN.' }));
+}
+function agentRow(a) {
+  var end = h('span', { cls: 'ask' });
+  function idle() { end.replaceChildren(h('button', { type: 'button', cls: 'text', text: 'Disconnect', 'aria-label': 'Disconnect ' + a.name, on: ask })); }
+  function ask() {
+    var yes = h('button', { type: 'button', cls: 'text danger', text: 'Disconnect' });
+    yes.onclick = function () { yes.disabled = true; post('/pair/agents/disconnect', { id: a.id }).then(ok).then(loadAgents).catch(function () { yes.disabled = false; yes.textContent = 'Failed, try again'; }); };
+    end.replaceChildren(yes, h('button', { type: 'button', cls: 'text', text: 'Cancel', on: idle }));
+    yes.focus();
+  }
+  idle();
+  return h('div', { cls: 'agent' }, [h('span', {}, [h('span', { cls: 'aname', text: a.name }), h('span', { cls: 'muted', text: ' connected ' + day(a.since) })]), end]);
 }
 
 function finish() {
   if (redirecting) return; redirecting = true;
   post('/pair/finish', { req: REQ }).then(function (r) { return r.json(); }).then(function (j) {
     if (j.redirectTo) location.href = j.redirectTo;
-    else { redirecting = false; el('app').insertAdjacentHTML('beforeend', '<p class="err">' + (j.error || 'Could not finish sign-in.') + '</p>'); }
+    else { redirecting = false; app.appendChild(h('p', { cls: 'err', text: j.error || 'Could not finish sign-in.' })); }
   });
 }
 
 function tick() {
   get('/pair/status').then(function (s) {
+    var next = 1500;
     if (s.rejected) rejectedScreen(s);
-    else if (s.paired && s.running) importScreen(s);
-    else if (s.paired) doneScreen(s);
-    else {
-      if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
-      else codeScreen();
+    else if (s.paired && REQ) { // an agent's sign-in: wait for the import, then hand back to it
+      if (s.running) importScreen(s);
+      else { screen('finishing', '<h1>' + tickIcon + 'Linked</h1><p>Finishing sign-in...</p>'); finish(); }
     }
-    setTimeout(tick, 1500);
+    else if (s.paired) { dashboard(s); next = importing(s) ? 3000 : 30000; }
+    else if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
+    else codeScreen();
+    setTimeout(tick, next);
   }).catch(function (e) {
     if (e.message === 'expired') {
       app.innerHTML = '<h1>Session expired</h1><p>Sign in again to continue.</p><a class="button" href="/setup">Sign in</a>';

@@ -138,6 +138,9 @@ export class Account extends RpcTarget {
       unnamed: this.session ? 0 : this.store.unnamedCount(), // counting names is wasted work while history is still arriving
       qrSvg,
       pairingCode: this.pairingCode,
+      phone: this.phone(),
+      lastPull: this.lastPull(),
+      lastFail: this.lastFail(),
       ...this.standing(),
       ...this.store.counts(),
     };
@@ -223,6 +226,12 @@ export class Account extends RpcTarget {
 
   linkInfo() {
     return { paired: this.auth.isPaired(), lastPull: this.lastPull(), lastFail: this.lastFail(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+  }
+
+  /** The linked number, for the owner's own dashboard. */
+  private phone(): string | null {
+    const id = this.auth.isPaired() ? this.auth.state.creds.me?.id : undefined;
+    return id ? '+' + id.split(/[:@]/)[0] : null;
   }
 
   /** When we last caught up with WhatsApp. A failed attempt doesn't move it. */

@@ -8,6 +8,7 @@ import { notify } from '../account/notify.js';
 import { xHandle } from './ui.js';
 import { APPLE_TOUCH_ICON, FAVICON_32, FAVICON_SVG, SOCIAL_CARD } from './brand.js';
 import { landingPage, llmsTxt } from './landing.js';
+import { guidePage, guideText } from './guide-page.js';
 import { privacyPage } from './privacy.js';
 import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
 import { tosPage } from './tos.js';
@@ -104,6 +105,9 @@ export const ownerHandler = {
     if (path === '/apple-touch-icon.png') return asset(APPLE_TOUCH_ICON, 'image/png');
     if (path === '/og.png') return asset(SOCIAL_CARD, 'image/png');
     if (path === '/llms.txt') return new Response(llmsTxt(url.origin, hosted, await seatsFull(env, signupLimit), sendLimitOf(env) > 0), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+    // How to add the endpoint in each assistant: a page for people, the same text for an assistant helping them.
+    if (path === '/guide') return html(guidePage(url.origin, hosted));
+    if (path === '/guide.txt') return new Response(guideText(url.origin, hosted), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
     if (path === '/privacy') return html(privacyPage(env.OPERATOR_NAME, hosted, contact, outsideProviders(env.TRANSCRIBE_MODEL).map((p) => PROVIDER_NAMES[p]), sendLimitOf(env) > 0));
     if (path === '/tos') return html(tosPage(env.OPERATOR_NAME, hosted, contact));
     if (path === '/signout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': sessionCookie('', 0) } });

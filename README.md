@@ -28,6 +28,8 @@ Everything lives in one Durable Object's SQLite database, sealed with a key that
 
 **Lose the password and the stored copy is gone.** Nobody can reset it. The messages are still in WhatsApp: relink and import what WhatsApp sends.
 
+**Dashboard.** `/` shows the linked number, the last sync (and why it failed, if it did), what is stored, and every app that signed in, each with a Disconnect button. Apps using the fixed `/connect` token are not listed; rotate `MCP_BEARER_TOKEN` to cut them off. `/guide` has the steps for connecting each assistant.
+
 **Delete everything.** "Delete my data" on the dashboard unlinks WhatsApp, erases messages, names, notes, keys and the account, and disconnects every assistant.
 
 **WhatsApp discourages this.** The server speaks the WhatsApp Web protocol through Baileys, an unofficial library, which WhatsApp's terms don't allow. Bans mostly hit sending (bulk, cold outreach, status uploads from servers); a read-only device that logs in rarely is in the lowest-risk group, but the risk is not zero and Meta publishes no thresholds. To keep it low:
@@ -186,7 +188,7 @@ The MCP `instructions` string and each tool's `description` in `src/mcp/server.t
 ```
 MCP client ──OAuth──> Worker (src/index.ts)
                         ├─ /mcp ──────> src/mcp/server.ts: tools, one McpServer per request
-                        └─ /, /setup, /login, /authorize, /chats, /api/*, /pair/*, /debug  (src/web/routes.ts)
+                        └─ /, /setup, /login, /authorize, /chats, /guide, /api/*, /pair/*, /debug  (src/web/routes.ts)
                                    │ RPC: open(key), then the call
                                    v
               WhatsAppStore (Durable Object, src/whatsapp/whatsapp-do.ts, named "owner")
@@ -240,6 +242,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/mcp/bearer.ts` | Optional static Bearer auth on `/connect` (single-user only), bearer-only; `/mcp` stays OAuth-only. |
 | `src/web/routes.ts`, `pair-api.ts`, `chats-api.ts`, `guard.ts` | Pages and sign-in, the pairing calls, the chat viewer's API, who is asking. |
 | `src/web/chats-page.ts` | The chat viewer at `/chats`. |
+| `src/web/guide-page.ts`, `connect-guides.ts` | `/guide` and `/guide.txt`: dated steps for adding the server to each assistant. |
 | `src/web/pages.ts`, `landing.ts`, `privacy.ts`, `tos.ts`, `ui.ts`, `brand.ts`, `http.ts`, `seats.ts` | HTML and helpers. `ui.ts` has the shared design tokens. |
 | `src/platform/ws-shim.ts`, `lru-shim.ts`, `polyfills.ts` | Make Baileys run on workerd. `wasm.d.ts` types `.wasm` imports. |
 | `scripts/vendor-bridge.mjs` | Extracts the wasm from Baileys' Rust bridge and patches its loader. Runs on `npm ci`. |
