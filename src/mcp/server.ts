@@ -10,7 +10,7 @@ import type { Account } from '../whatsapp/account.js';
 import { connect } from '../history/connect.js';
 import { toJid } from '../whatsapp/phone.js';
 import { addDays, zoneMidnight, zoneToday } from '../history/zone.js';
-import { History, FRESH, RELINK_HINT, type Resolution } from '../history/history.js';
+import { History, FRESH, RELINK_HINT, WINDOW, undecryptedWarning, type Resolution } from '../history/history.js';
 import type { Note, Store } from '../store/store.js';
 import { isPlaceholder, numberLabel } from '../store/names.js';
 import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
@@ -61,7 +61,7 @@ type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...
 /** What the owner can change on this server: notes, and names for numbers. Nothing here reaches WhatsApp. */
 export type Notebook = Async<Pick<Store, 'addNote' | 'updateNote' | 'deleteNote' | 'setCustomNames'>>;
 /** The live account: media, transcripts, the link, pulls and sending. */
-export type AccountOps = Async<Pick<Account, 'fetchMedia' | 'mediaInfo' | 'transcribeAudio' | 'linkInfo' | 'logout' | 'pull' | 'prepareSend' | 'sendDraft'>>;
+export type AccountOps = Async<Pick<Account, 'fetchMedia' | 'mediaInfo' | 'transcribeAudio' | 'linkInfo' | 'undecrypted' | 'logout' | 'pull' | 'prepareSend' | 'sendDraft'>>;
 
 /** Why a chat reference didn't resolve, for an agent to act on. */
 const unresolved = (r: Exclude<Resolution, { ok: true }>, hint = 'Try list_chats.') =>
@@ -96,7 +96,7 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
         `Access to the user's WhatsApp history. It can read and search messages and save names for phone numbers${canSend ? ', and send messages the user approves' : '; it cannot send anything'}. Timestamps are ${TZ}. ` +
         `Each read first pulls anything new from WhatsApp if the store is more than 30 minutes old; call sync_now first only when the user needs messages from the last half hour. ` +
         `Use list_chats to find a chat, get_messages to read it, search_messages to find things across chats, get_context to read around a search hit, ` +
-        `chat_activity for who talked how much over a period, and unanswered_chats for direct messages still waiting on a reply. ` +
+        `chat_activity for who talked how much over a period, unanswered_chats for direct messages still waiting on a reply, and whats_new for regular check-ins: everything that arrived since the last one. ` +
         `Photos, voice notes, videos, documents and stickers show as labels with a media id; get_media fetches the file` +
         `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ` +
         `daily_digest gives a whole day in one call for an end-of-day summary. When the user tells you something worth remembering about a customer ` +
@@ -117,11 +117,13 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
     });
 
   /** Top up from WhatsApp; never let a failed pull block reading what we already have. */
-  const fresh = async (): Promise<string> => {
+  const topUp = async (): Promise<{ note: string; incomplete: boolean }> => {
     const r = await h.refresh(FRESH.read);
-    if (!r.linked) return `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n`;
-    return r.error ? `(could not refresh from WhatsApp: ${r.error}; showing stored messages)\n\n` : '';
+    if (!r.linked) return { incomplete: true, note: `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n` };
+    const note = (r.error ? `(could not refresh from WhatsApp: ${r.error}; showing stored messages)\n\n` : '') + (r.warning ? `(WARNING: ${r.warning})\n\n` : '');
+    return { note, incomplete: Boolean(r.error) };
   };
+  const fresh = async () => (await topUp()).note;
   /** A chat reference to one chat, or the message explaining why not. */
   const one = async (ref: string, o: { phone?: boolean; hint?: string } = {}): Promise<{ jid: string; name: string } | { error: string }> => {
     const r = await h.resolve(ref, o);
@@ -230,6 +232,41 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
         (r) => `${r.name} | ${r.waiting}${r.more ? '+' : ''} waiting since ${when(r.since)} | last ${when(r.last_ts)}: "${oneLine(r.last, 160)}" | ${r.jid}`,
       );
       return text(note + `${rows.length} direct chats waiting on a reply:\n${lines.join('\n')}`);
+    },
+  );
+
+  server.registerTool(
+    'whats_new',
+    {
+      description:
+        'Messages that arrived since you last checked, across all chats, groups included: most recently active chat first, with the latest few from each. ' +
+        'The answer ends with a cursor. Pass it next time to get only what arrived after this call, with nothing repeated or skipped, even messages WhatsApp ' +
+        'delivers late. Use it for regular check-ins instead of reading every chat. Reactions are left out. For who still needs a reply, use unanswered_chats.',
+      inputSchema: {
+        cursor: z.string().optional().describe('The cursor from your last whats_new call'),
+        hours: z.number().int().min(1).max(168).default(WINDOW.whatsNew * 24).describe('Without a cursor: how far back to look'),
+        per_chat: z.number().int().min(1).max(30).default(5).describe('Latest messages to show from each chat'),
+        max_chats: z.number().int().min(1).max(50).default(20),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ cursor, hours, per_chat, max_chats }) => {
+      const { note, incomplete } = await topUp();
+      const [r, pulled] = await Promise.all([h.whatsNew({ cursor, hours, perChat: per_chat, maxChats: max_chats }), h.lastPull()]);
+      const span = r.fromCursor ? 'since your last check' : `in the last ${hours} hours`;
+      const lost = cursor && !r.fromCursor ? `(that cursor is from before the stored messages were cleared, so this looks back ${hours} hours)\n\n` : '';
+      const next = `${pulled ? `Last updated from WhatsApp ${when(Math.floor(pulled / 1000))}. ` : ''}Next time, pass cursor "${r.cursor}" to get only what arrives after this.`;
+      if (!r.total) {
+        // WhatsApp delivers oldest first, so mid-backlog an empty answer says nothing about the newest messages
+        return text(note + lost + (incomplete ? `Nothing ${span} has reached this server yet, but the newest messages may be missing, so don't tell the user nothing came in. ` : `Nothing new ${span}. `) + next);
+      }
+      const blocks = r.chats.map((c) => {
+        const older = c.count - c.messages.length;
+        return `## ${c.name}${c.is_group ? ' [group]' : ''} | ${c.count} new | ${c.jid}\n` + (older ? `(${older} earlier ones not shown; get_messages has them)\n` : '') +
+          c.messages.map((m) => `[${when(m.ts)}] ${m.sender}${replyTag(m)}: ${clip(m.body)}${idTag(m)}`).join('\n');
+      });
+      const rest = r.rest.length ? `\n\n${r.rest.length} more chats with new messages: ${r.rest.map((x) => `${x.name} (${x.count})`).join(', ')}` : '';
+      return text(note + lost + `${r.total} new messages in ${r.chats.length + r.rest.length} chats ${span}.\n\n${blocks.join('\n\n')}${rest}\n\n${next}`);
     },
   );
 
@@ -705,8 +742,9 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
         ? ` WhatsApp connected but delivered nothing, which means the link has stopped receiving; ${RELINK_HINT}.`
         : ` If it keeps failing, relink won't necessarily fix it; tell the owner.`;
       const failed = i.lastFail ? ` WARNING: the latest pull failed (${i.lastFail.reason}, ${when(Math.floor(i.lastFail.at / 1000))}), so messages after the last good pull are missing.${advice}` : '';
+      const broken = i.undecrypted ? ` WARNING: ${undecryptedWarning(i.undecrypted)}.` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
-      return text(`Linked. Last successful pull ${last}.${failed} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
+      return text(`Linked. Last successful pull ${last}.${failed} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed}${broken} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
     },
   );
 
@@ -734,13 +772,14 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
     async () => {
       if (!(await h.isPaired())) return text(`WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.`);
       const r = await acct.pull();
-      const c = await h.store.counts();
+      const [c, u] = await Promise.all([h.store.counts(), acct.undecrypted()]);
+      const broken = u ? ` WARNING: ${undecryptedWarning(u)}.` : '';
       if (r.reason === 'still_syncing') return text(`WhatsApp is still sending a backlog: ${r.added} messages so far, and it keeps going in the background. Check link_status or call sync_now again in a few minutes.`);
       if (!r.ok) {
         const hint = r.reason === 'no_backlog_signal' ? ` WhatsApp connected but delivered nothing; ${RELINK_HINT}.` : '';
-        return { content: [{ type: 'text' as const, text: `Pull FAILED (${r.reason}) after ${(r.ms / 1000).toFixed(1)}s; ${r.added} new messages arrived. Messages since the last good pull may be missing.${hint}` }], isError: true };
+        return { content: [{ type: 'text' as const, text: `Pull FAILED (${r.reason}) after ${(r.ms / 1000).toFixed(1)}s; ${r.added} new messages arrived. Messages since the last good pull may be missing.${hint}${broken}` }], isError: true };
       }
-      return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.`);
+      return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.${broken}`);
     },
   );
 

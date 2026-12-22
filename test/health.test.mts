@@ -16,6 +16,8 @@ check('any failure after the last good pull is reported, even within a day', Boo
 const quiet = healthAlert({ paired: true, lastPull: NOW - STALE_MS - H, lastFail: null }, NOW);
 check('a day with no pull and no failure is flagged, and says it may be nothing', Boolean(quiet?.body.includes('may only mean')), quiet);
 check('never pulled is flagged', Boolean(healthAlert({ paired: true, lastPull: 0, lastFail: null }, NOW)?.body.includes('no successful pull yet')));
+const und = healthAlert({ paired: true, lastPull: NOW - H, lastFail: null, undecrypted: { n: 12, at: NOW - H } }, NOW);
+check('messages that would not decrypt are reported', Boolean(und?.body.includes('12 messages') && und.body.includes('Unlink and scan again')), und);
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);
