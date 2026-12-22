@@ -30,6 +30,8 @@ Everything lives in one Durable Object's SQLite database, sealed with a key that
 
 **Dashboard.** `/` shows the linked number, the last sync (and why it failed, if it did), what is stored, and every app that signed in, each with a Disconnect button. Apps using the fixed `/connect` token are not listed; rotate `MCP_BEARER_TOKEN` to cut them off. `/guide` has the steps for connecting each assistant.
 
+**More than one number.** "Add another WhatsApp number" on the dashboard links up to 5 under the same sign-in, each with its own card. Chats, names, notes, drafts and the daily send limit are separate per number. Assistants then see a `number` option on every tool: reads without it use the first number, while sending, changing a note and `relink` refuse to run until it is given. `/chats` gets a switcher. An assistant that was already connected may need a new conversation, or a reconnect, to see the option. "Remove" unlinks an extra number and erases what is stored for it.
+
 **Delete everything.** "Delete my data" on the dashboard unlinks WhatsApp, erases messages, names, notes, keys and the account, and disconnects every assistant.
 
 **WhatsApp discourages this.** The server speaks the WhatsApp Web protocol through Baileys, an unofficial library, which WhatsApp's terms don't allow. Bans mostly hit sending (bulk, cold outreach, status uploads from servers); a read-only device that logs in rarely is in the lowest-risk group, but the risk is not zero and Meta publishes no thresholds. To keep it low:
@@ -107,7 +109,7 @@ Workers Paid is required: the first history import needs more CPU than the free 
 
 **Syncing happens when an assistant asks.** There is no scheduled pull, because the data key only exists while someone is signed in. WhatsApp queues messages for a linked device for a limited time, so a server nobody uses for weeks may need a relink and re-import.
 
-**A daily health check emails you when sync breaks.** At 08:43 Riyadh a cron reads what pulls leave in the clear (linked or not, last good pull, last failure) and, if a pull failed after the last good one or nothing has pulled for 26 hours, emails the owner through `notify` (`src/account/notify.ts`). It can't pull itself: that needs the key. Its verdict always goes to the Workers log as `{"health": ...}`; the email needs `ALERT_EMAIL`, `ALERT_TO` and `ALERT_FROM` (see Configuration).
+**A daily health check emails you when sync breaks.** At 08:43 Riyadh a cron reads what pulls leave in the clear (linked or not, last good pull, last failure) and, if a pull failed after the last good one or nothing has pulled for 26 hours, emails the owner through `notify` (`src/account/notify.ts`). It can't pull itself: that needs the key. Its verdict always goes to the Workers log as `{"health": ...}`; the email needs `ALERT_EMAIL`, `ALERT_TO` and `ALERT_FROM` (see Configuration). With several numbers each is checked, and named by its place on the dashboard, since labels are sealed.
 
 **Search reads a block per match, not the whole history.** Each block of about 128 messages carries a keyed filter of the words it can't contain, and a search decrypts only the blocks that might match. Several queries share one pass, so `search_messages` takes a list.
 
@@ -138,7 +140,7 @@ Off by default. To turn it on, set `"ALLOW_SENDING": "true"` in `wrangler.jsonc`
 
 What the server enforces:
 - Only chats that already have messages here, direct or group. A first message to someone has to come from the phone.
-- At most `SEND_DAILY_LIMIT` sends in any 24 hours (30), failed tries included.
+- At most `SEND_DAILY_LIMIT` sends in any 24 hours (30) from each number, failed tries included.
 - A draft is sent at most once, even if the call is repeated. If WhatsApp never confirms, it says so and does not try again; look at the phone.
 - Files come from a public `https` link, up to 16 MB. The file is downloaded when the draft is made and again when it is sent, and a file that changed in between is refused. JPEG and PNG go as photos, everything else as a document.
 
@@ -172,6 +174,7 @@ Each send logs in to WhatsApp if no session is open, so it adds to the number of
 | `unnamed_chats` | Chats known only by number, busiest first, with the last thing the other person said. |
 | `set_contact_names` | Save names for phone numbers. Names stick to the number, so they show in groups too. |
 | `sync_now` | Pull new messages right now. |
+| `whatsapp_numbers` | Only with several numbers: each one's label, phone, link state and size. |
 | `link_status` | Is it linked, when did it last pull, how much is stored. |
 | `relink` | Unlink and start over. A human scans the new QR code. |
 
@@ -222,6 +225,7 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 | `src/index.ts` | Entry point: `Env` bindings, OAuth provider wiring (`/mcp` to the MCP server, the rest to `web/routes.ts`). |
 | `src/account/vault.ts` | Keys: password to account record, sealing and opening, pseudonymous ids, tokens that carry a key. |
 | `src/account/auth.ts` | Sign-in and the KV-backed sessions that carry the key. |
+| `src/account/numbers.ts` | Several WhatsApp numbers on one account: list, add, remove, erase all. |
 | `src/account/limits.ts`, `registry.ts`, `notify.ts` | Mode detection and the upstream multi-user code (caps, seats, alert email). Off in this deployment. |
 | `src/whatsapp/whatsapp-do.ts` | The Durable Object, keyless part. `open(key)` returns the `Account`. |
 | `src/whatsapp/account.ts` | The open `Account`: Baileys sessions (`runSession`, `pull`, `pullIfStale`, pairing), media, transcripts, logout. |
@@ -316,7 +320,7 @@ Durable Object SQLite bills rows read and written, and a write costs about a tho
 | `TIMEZONE` | var | `Asia/Riyadh`. Wins over the zone saved at sign-up. |
 | `DEFAULT_COUNTRY_CODE` | var | `966`. For numbers saved without a country code. |
 | `ALLOW_SENDING` | var | `false`. `true` adds the sending tools; single-user only. |
-| `SEND_DAILY_LIMIT` | var, optional | `30`. Most sends in 24 hours; `0` turns sending off. |
+| `SEND_DAILY_LIMIT` | var, optional | `30`. Most sends in 24 hours, per number; `0` turns sending off. |
 | `AI` | Workers AI binding | Set. Turns on `transcribe_audio`. |
 | `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | `send_email` binding and vars, optional | Email for the daily health check. Needs Email Routing on the sending domain and `ALERT_TO` verified there. Without them the check only logs. |
 | `TRANSCRIBE_MODEL` | var, optional | `groq/whisper-large-v3,mistral/voxtral-mini-latest`: tried in order through AI Gateway, then Workers AI. A `@cf/...` id, or unset (`@cf/openai/whisper-large-v3-turbo`), keeps audio on Workers AI. |

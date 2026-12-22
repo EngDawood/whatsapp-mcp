@@ -23,6 +23,7 @@ import {
   loginServiceUrl, readFileLink, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending,
   type Identity,
 } from '../account/auth.js';
+import { anyLinked } from '../account/numbers.js';
 import { connect } from '../history/connect.js';
 import { safeName } from '../mcp/server.js';
 import type { Env } from '../index.js';
@@ -69,7 +70,7 @@ async function proceed(env: Env, pendingId: string, who: Identity): Promise<Resp
     out.headers.append('set-cookie', sessionCookie(cookie, COOKIE_SECONDS));
     return out;
   };
-  if (pending.oauth && (await accountStub(env, who.userId).isPaired())) {
+  if (pending.oauth && (await anyLinked(env, who.userId))) {
     return remember(new Response(null, { status: 302, headers: { location: await completeOauth(env, pending.oauth, who) } }));
   }
   const pageToken = await mintSession(env, who, PAGE_SECONDS);

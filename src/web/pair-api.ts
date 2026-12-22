@@ -1,8 +1,10 @@
 /**
  * The calls behind the pairing page (/pair/*), signed in with the page token the dashboard carries. Linking a phone,
- * the code-instead-of-QR path, unlinking, deleting everything, the connected agents, and finishing an MCP client's sign-in once linked.
+ * the code-instead-of-QR path, unlinking, deleting everything, the connected agents, and finishing an MCP client's sign-in
+ * once linked. The linking calls act on one WhatsApp number, picked with ?n=<slot> (the main one without it).
  */
 import { unlockAccount, seatRegistry, isSingleUser, type Identity } from '../account/auth.js';
+import { addNumber, destroyAll, maxNumbers, numbersOf, removeNumber, slotOf } from '../account/numbers.js';
 import { json, unb64 } from './http.js';
 import { pageIdentity } from './guard.js';
 import { noteSeats } from './seats.js';
@@ -38,6 +40,33 @@ async function agentsOf(env: Env, userId: string) {
   return agents.sort((a, b) => a.since - b.since);
 }
 
+/** The account's WhatsApp numbers: list them with their state, add, rename, remove. */
+async function numbersApi(request: Request, env: Env, path: string, who: Identity): Promise<Response> {
+  if (path === '/pair/numbers' && request.method === 'GET') {
+    const numbers = await Promise.all((await numbersOf(env, who)).map(async (n) => {
+      // one number that can't be read must not hide the others
+      try { return { ...n, ...(await (await unlockAccount(env, { ...who, slot: n.slot })).pairStatus(false)), qrSvg: null, pairingCode: null }; }
+      catch { return { ...n, broken: true }; }
+    }));
+    return json({ numbers, max: maxNumbers(env) });
+  }
+  if (request.method !== 'POST') return json({ error: 'not found' }, 404);
+  const { slot, label } = (await request.json()) as { slot?: number; label?: string };
+  if (path === '/pair/numbers/add') {
+    const r = await addNumber(env, who, String(label ?? ''));
+    return json(r, 'error' in r ? 400 : 200);
+  }
+  if (path === '/pair/numbers/rename') {
+    const done = await (await unlockAccount(env, who)).labelNumber(Number(slot), String(label ?? ''));
+    return done ? json({ ok: true }) : json({ error: 'Give it a name.' }, 400);
+  }
+  if (path === '/pair/numbers/remove') {
+    const r = await removeNumber(env, who, Number(slot));
+    return json(r, 'error' in r ? 400 : 200);
+  }
+  return json({ error: 'not found' }, 404);
+}
+
 export async function pairApi(request: Request, env: Env, path: string): Promise<Response> {
   const who = await pageIdentity(request, env);
   if (!who) return json({ error: 'unauthorized' }, 401);
@@ -50,8 +79,11 @@ export async function pairApi(request: Request, env: Env, path: string): Promise
     for (const g of grants) await env.OAUTH_PROVIDER.revokeGrant(g.id, who.userId);
     return json({ ok: grants.length > 0 });
   }
+  if (path.startsWith('/pair/numbers')) return numbersApi(request, env, path, who);
+  const slot = slotOf(new URL(request.url));
+  if (!slot) return json({ error: 'no such number' }, 400);
   let wa;
-  try { wa = await unlockAccount(env, who); } catch (e: any) { return json({ error: e?.message ?? 'cannot open account' }, 403); }
+  try { wa = await unlockAccount(env, { ...who, slot }); } catch (e: any) { return json({ error: e?.message ?? 'cannot open account' }, 403); }
   const single = isSingleUser(env);
   if (path === '/pair/status') return json(await wa.pairStatus());
   if (path === '/pair/start' && request.method === 'POST') {
@@ -63,7 +95,7 @@ export async function pairApi(request: Request, env: Env, path: string): Promise
     return json({ ok: true });
   }
   if (path === '/pair/delete' && request.method === 'POST') {
-    await wa.destroy();
+    await destroyAll(env, who);
     if (!single) {
       noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
     }

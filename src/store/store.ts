@@ -16,7 +16,7 @@ import { Names, isPlaceholder, type ChatRec, type ContactRec, type Name, type Na
 import { Outbox, createOutbox, type Target } from './outbox.js';
 import { SearchIndex, core, fold, needsOf, words } from './search-index.js';
 
-// What each kind of blob is bound to, so one can't be swapped for another. Also taken: 'a' (auth-state.ts), 's' (outbox.ts).
+// What each kind of blob is bound to, so one can't be swapped for another. Also taken: 'a' (auth-state.ts), 's' (outbox.ts), 'w' (number labels, account.ts).
 const MSG = 'm', CHAT = 'c', CONTACT = 'k', NAME = 'n', ALIAS = 'l', NOTE = 'o';
 
 interface MsgBlob { b: string; p?: string; s?: string; m?: MediaRef; t?: string; q?: Quote } // body, push name, sender jid, media, transcript, quoted

@@ -52,7 +52,8 @@ export interface AuthEnv {
   TIMEZONE?: string;
 }
 
-export interface Identity { userId: string; dek: Buffer }
+/** `slot` picks one of the owner's WhatsApp numbers (see numbers.ts); left out, it is the main one. */
+export interface Identity { userId: string; dek: Buffer; slot?: number }
 
 const enc = new TextEncoder();
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -80,14 +81,15 @@ export const signupLimitOf = (env: AuthEnv) => (Number(env.SIGNUP_LIMIT) > 0 ? M
 
 export const seatRegistry = (env: AuthEnv) => env.REGISTRY.get(env.REGISTRY.idFromName('seats'));
 
-export const accountStub = (env: AuthEnv, userId: string) => env.WA.get(env.WA.idFromName(userId));
+/** The object for one of a person's numbers. The main number keeps the plain name it had before there could be more. */
+export const accountStub = (env: AuthEnv, userId: string, slot = 1) => env.WA.get(env.WA.idFromName(slot === 1 ? userId : `${userId}#${slot}`));
 
 /**
  * The person's open account (an RPC stub to whatsapp/account.ts), opened with their data key. The only way to reach
  * anything keyed. Throws 'wrong key' or 'no account'.
  */
-export function unlockAccount(env: AuthEnv, who: Identity | { userId: string; dek: string }) {
-  return accountStub(env, who.userId).open(typeof who.dek === 'string' ? who.dek : who.dek.toString('base64'));
+export function unlockAccount(env: AuthEnv, who: Identity | { userId: string; dek: string; slot?: number }) {
+  return accountStub(env, who.userId, who.slot).open(typeof who.dek === 'string' ? who.dek : who.dek.toString('base64'));
 }
 
 // ---------- sign-in steps that wait on a page ----------
@@ -261,7 +263,7 @@ export const FILE_LINK_SECONDS = 15 * 60;
 export async function mintFileLink(env: AuthEnv, who: Identity, file: { chat: string; id: string }, ttlSeconds = FILE_LINK_SECONDS): Promise<string> {
   const { token, id } = newToken();
   const f = sealForToken(token, Buffer.from(JSON.stringify(file)), 'file-link');
-  await env.OAUTH_KV.put(FILE_KEY + id, JSON.stringify({ u: who.userId, k: wrapForToken(token, who.dek), f, exp: Date.now() + ttlSeconds * 1000 }), { expirationTtl: Math.max(60, ttlSeconds) });
+  await env.OAUTH_KV.put(FILE_KEY + id, JSON.stringify({ u: who.userId, n: who.slot ?? 1, k: wrapForToken(token, who.dek), f, exp: Date.now() + ttlSeconds * 1000 }), { expirationTtl: Math.max(60, ttlSeconds) });
   return token;
 }
 
@@ -269,13 +271,13 @@ export async function readFileLink(env: AuthEnv, token: string): Promise<{ who: 
   if (!token) return null;
   const raw = await env.OAUTH_KV.get(FILE_KEY + tokenId(token));
   if (!raw) return null;
-  const { u, k, f, exp } = JSON.parse(raw) as { u: string; k: string; f: string; exp: number };
+  const { u, n, k, f, exp } = JSON.parse(raw) as { u: string; n?: number; k: string; f: string; exp: number };
   if (Date.now() > exp) return null; // KV drops it a little after the TTL; the link stops at the TTL
   const dek = unwrapForToken(token, k);
   const file = openForToken(token, f, 'file-link');
   if (!dek || !file) return null;
   const { chat, id } = JSON.parse(file.toString('utf8')) as { chat: string; id: string };
-  return { who: { userId: u, dek }, chat, id };
+  return { who: { userId: u, dek, slot: n ?? 1 }, chat, id };
 }
 
 // ---------- the browser ----------

@@ -80,7 +80,14 @@ export class WhatsAppStore extends DurableObject<Env> {
   /** TIMEZONE, when set, wins over the zone saved at sign-up, so a wrong first guess can be fixed without a new account. */
   timezone(): string { return this.env.TIMEZONE || this.meta('tz') || 'UTC'; }
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
-  isPaired(): boolean { return this.meta('paired') === '1'; }
+  isPaired(): boolean { return hasSchema(this.ctx.storage.sql) && this.meta('paired') === '1'; }
+
+  /** Which numbers this account has, main first. The slots need no key; their labels do (see Account.numbers). */
+  slots(): number[] {
+    if (!hasSchema(this.ctx.storage.sql)) return [1];
+    const list = JSON.parse(this.meta('numbers') || '[]') as { slot: number }[];
+    return list.length ? list.map((n) => n.slot) : [1];
+  }
 
   /** What the daily check needs, without a key: whether a phone is linked and how the last pulls went. */
   health(): Health {
@@ -125,7 +132,7 @@ export class WhatsAppStore extends DurableObject<Env> {
       meta: (k: string) => this.meta(k), setMeta: (k: string, v: string) => this.setMeta(k, v),
       note: (m: string, keep?: boolean) => this.note(m, keep), forget: () => { this.opened = null; },
     };
-    const account = new Account(host, auth, new Store(sql, tx, vault));
+    const account = new Account(host, auth, new Store(sql, tx, vault), vault);
     this.opened = { dek, account };
     return account;
   }

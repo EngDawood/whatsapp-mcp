@@ -16,6 +16,7 @@ import { isPlaceholder, numberLabel } from '../store/names.js';
 import { outsideProviders, PROVIDER_NAMES } from '../whatsapp/transcribe.js';
 import { FILE_LINK_SECONDS, mintFileLink } from '../account/auth.js';
 import { sendLimitOf } from '../account/limits.js';
+import { listOf, type WaNumber } from '../account/numbers.js';
 import { DRAFT_MS } from '../store/outbox.js';
 import { TEXT_MAX } from '../whatsapp/send.js';
 import { PDF_PAGES, renderPdfPages, type PdfPages } from '../whatsapp/pdf-pages.js';
@@ -76,7 +77,25 @@ export type RenderPdf = (bytes: Uint8Array) => Promise<PdfPages>;
 /** What get_media does with files a chat app won't take inline. Without either, they come back embedded. */
 export interface MediaOut { fileLink?: FileLinks; renderPdf?: RenderPdf }
 
-export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string, { fileLink, renderPdf }: MediaOut = {}) {
+/** The owner's numbers, when there is more than one: a server for each of the others, and its live state for the list. */
+export interface Numbers {
+  list: WaNumber[];
+  /** The same tools over another number. Its handlers are used, never its connection. */
+  open(slot: number): Promise<McpServer>;
+  info(slot: number): Promise<{ paired: boolean; phone: string | null; lastPull: number; messages: number }>;
+}
+
+type Handler = (...a: any[]) => Promise<any>;
+/** Each server's tool handlers by name, so a call for another number runs against that number's own server. */
+const handlersOf = new WeakMap<McpServer, Map<string, Handler>>();
+
+/**
+ * Tools that act on something only one number has: a chat to write to, a draft, a note by its id (ids repeat across
+ * numbers), the link itself. With several numbers these need `number` said out loud; reads fall back to the first.
+ */
+const NAME_THE_NUMBER = new Set(['prepare_message', 'prepare_reaction', 'send_prepared', 'update_note', 'relink']);
+
+export function buildServer(h: History, book: Notebook, acct: AccountOps, env: Env, origin: string, { fileLink, renderPdf }: MediaOut = {}, numbers?: Numbers) {
   const TZ = h.tz;
   const canTranscribe = Boolean(env.AI);
   const canSend = sendLimitOf(env) > 0;
@@ -89,6 +108,8 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
   /** One note as a line; `withChat` names the chat, for lists that mix chats. */
   const noteLine = (n: Note, withChat = false) =>
     `#${n.id}${withChat && n.name ? ` ${n.name}` : ''}${n.due ? ` (remind ${dayOf(n.due)})` : ''}${n.done ? ' [done]' : ''}: ${oneLine(n.text, 400)}`;
+  const labels = numbers && numbers.list.length > 1 ? numbers.list.map((n) => `"${n.label}"`).join(', ') : '';
+  const first = numbers?.list[0].label;
   const server = new McpServer(
     { name: 'whatsapp-mcp', version: '0.1.0' },
     {
@@ -101,20 +122,42 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
         `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ` +
         `daily_digest gives a whole day in one call for an end-of-day summary. When the user tells you something worth remembering about a customer ` +
         `(what they want, a promise, a day to follow up), save it with save_note, with remind_on for a follow-up; notes and due reminders show up in ` +
-        `daily_digest and get_messages, and list_notes / update_note manage them. Notes stay on this server; ${canSend ? 'they are never sent' : 'nothing is sent'} to WhatsApp. ${canSend ? SEND_RULES : ''}${NAME_HINT}`,
+        `daily_digest and get_messages, and list_notes / update_note manage them. Notes stay on this server; ${canSend ? 'they are never sent' : 'nothing is sent'} to WhatsApp. ${canSend ? SEND_RULES : ''}${NAME_HINT}` +
+        (labels ? ` The user has ${numbers!.list.length} WhatsApp numbers: ${labels}. Each has its own chats, names and notes. Pass \`number\` to any tool to pick one; reads without it use "${first}". ` +
+          `When the user doesn't say which number, or asks for a summary or who is waiting, check every number and say which one each thing came from.` : ''),
       maxToolInputElements: 10_000,
     },
   );
 
   // One log line per tool call: which tool and how long it took. Never arguments or results.
   const register = server.registerTool.bind(server) as (...a: any[]) => any;
-  (server as any).registerTool = (name: string, config: unknown, handler: (...a: any[]) => Promise<any>) =>
-    register(name, config, async (...args: any[]) => {
+  const handlers = new Map<string, Handler>();
+  handlersOf.set(server, handlers);
+  (server as any).registerTool = (name: string, config: any, handler: Handler) => {
+    handlers.set(name, handler);
+    const perNumber = Boolean(labels) && name !== 'whatsapp_numbers';
+    if (perNumber) {
+      const rule = NAME_THE_NUMBER.has(name) ? 'Required.' : `Default: "${first}".`;
+      config = { ...config, inputSchema: { ...config.inputSchema, number: z.string().optional().describe(`Which of the user's WhatsApp numbers: ${labels}. ${rule}`) } };
+    }
+    return register(name, config, async (...args: any[]) => {
       const t0 = Date.now();
       let ok = false;
-      try { const r = await handler(...args); ok = !r?.isError; return r; }
+      try { const r = await (perNumber ? onNumber(name, handler, args) : handler(...args)); ok = !r?.isError; return r; }
       finally { console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, ok })); }
     });
+  };
+  /** Run a tool on the number asked for, and say in the result which one that was. */
+  const onNumber = async (name: string, handler: Handler, args: any[]) => {
+    const stop = (t: string) => ({ ...text(t), isError: true });
+    const asked = String(args[0]?.number ?? '').trim();
+    if (!asked && NAME_THE_NUMBER.has(name)) return stop(`Nothing was done. The user has several WhatsApp numbers, so say which one with \`number\`: ${labels}.`);
+    const n = asked ? numbers!.list.find((x) => x.label.toLowerCase() === asked.toLowerCase()) : numbers!.list[0];
+    if (!n) return stop(`Nothing was done. There is no number called "${asked}". The user has: ${labels}.`);
+    const run = n.slot === numbers!.list[0].slot ? handler : handlersOf.get(await numbers!.open(n.slot))!.get(name)!;
+    const r = await run(...args);
+    return { ...r, content: [{ type: 'text' as const, text: `[WhatsApp number: ${n.label}]` }, ...r.content] };
+  };
 
   /** Top up from WhatsApp; never let a failed pull block reading what we already have. */
   const fresh = async (): Promise<string> => {
@@ -744,6 +787,26 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
     },
   );
 
+  if (labels) {
+    server.registerTool(
+      'whatsapp_numbers',
+      {
+        description: "The user's WhatsApp numbers: each one's label, phone number, whether it is linked, its last sync and how much is stored. Pass a label as `number` to any other tool.",
+        inputSchema: {},
+        annotations: { readOnlyHint: true },
+      },
+      async () => {
+        const lines = await Promise.all(numbers!.list.map(async (n, i) => {
+          const s = await numbers!.info(n.slot).catch(() => null);
+          const state = !s ? 'could not be read just now'
+            : `${s.paired ? s.phone ?? 'linked' : `not linked (the user links it at ${origin}/setup)`} | ${s.messages} messages | last synced ${s.lastPull ? when(Math.floor(s.lastPull / 1000)) : 'never'}`;
+          return `${n.label}${i ? '' : ' (default for reads)'} | ${state}`;
+        }));
+        return text(lines.join('\n'));
+      },
+    );
+  }
+
   return server;
 }
 
@@ -751,16 +814,24 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Stateless: no server-to-client stream (GET) and no session to end (DELETE). The spec's answer is 405.
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
-  const { account, store, history } = await connect(env, who);
+  const main = await connect(env, who);
+  const list = await listOf(main.account as any);
   const origin = new URL(request.url).origin;
-  const fileLink: FileLinks = async (chat, id, name) => {
-    const token = await mintFileLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, { chat, id });
+  const fileLinkFor = (slot: number): FileLinks => async (chat, id, name) => {
+    const token = await mintFileLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64'), slot }, { chat, id });
     // the name at the end is only for whoever saves the file; the token alone picks it
     return `${origin}/file/${token}/${encodeURIComponent(safeName(name))}`;
   };
   // PDFium starts on the first PDF, not on every request
   const renderPdf: RenderPdf = async (bytes) => renderPdfPages(bytes, (await import('../whatsapp/pdfium-wasm.js')).default);
-  const server = buildServer(history, store, account as unknown as AccountOps, env, origin, { fileLink, renderPdf });
+  const serve = (c: typeof main, slot: number, numbers?: Numbers) =>
+    buildServer(c.history, c.store, c.account as unknown as AccountOps, env, origin, { fileLink: fileLinkFor(slot), renderPdf }, numbers);
+  const on = (slot: number) => (slot === 1 ? main : connect(env, { ...who, slot }));
+  const server = serve(main, 1, {
+    list,
+    open: async (slot) => serve(await on(slot), slot),
+    info: async (slot) => (await on(slot)).account.linkInfo(),
+  });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);

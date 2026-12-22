@@ -26,3 +26,16 @@ export function healthAlert(h: Health, now: number): { title: string; body: stri
   }
   return null;
 }
+
+/**
+ * The alerts for every number of the account, main first. An extra number with no link and no pull on record was never
+ * linked, or was unlinked on purpose, so it stays quiet; one that WhatsApp dropped still has its last pull. This runs
+ * without the key, so a number is named by its place on the dashboard, not by its label.
+ */
+export function accountAlerts(all: Health[], now: number): { title: string; body: string }[] {
+  return all.flatMap((h, i) => {
+    const a = i > 0 && !h.paired && !h.lastPull ? null : healthAlert(h, now);
+    if (!a) return [];
+    return all.length === 1 ? [a] : [{ title: `${a.title}, number ${i + 1} of ${all.length}`, body: `This is about number ${i + 1} in the order shown on the server's page. ${a.body}` }];
+  });
+}
