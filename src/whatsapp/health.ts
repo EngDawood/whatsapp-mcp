@@ -1,10 +1,12 @@
 /**
  * The daily check on whether WhatsApp is still reaching this server. It runs without the account key, so it can't
- * pull; it reads what pulls leave in the clear (paired, last_pull, last_fail) and says what needs the owner.
+ * pull; it reads what pulls leave in the clear (paired, last_pull, last_fail, undecrypted) and says what needs the owner.
  * Pulls happen when something reads (the end-of-day summary does every day), so a long gap with no failure may
  * only mean nobody asked; the message says so.
  */
-export interface Health { paired: boolean; lastPull: number; lastFail: { reason: string; at: number } | null }
+import type { Undecrypted } from './arrivals.js';
+
+export interface Health { paired: boolean; lastPull: number; lastFail: { reason: string; at: number } | null; undecrypted?: Undecrypted | null }
 
 /** No successful pull for this long is worth a look, even with no recorded failure. A day plus some slack. */
 export const STALE_MS = 26 * 3600_000;
@@ -20,6 +22,9 @@ export function healthAlert(h: Health, now: number): { title: string; body: stri
     const hint = h.lastFail.reason === 'no_backlog_signal' ? ` WhatsApp connected but delivered nothing, which means the link has stopped receiving. ${RELINK}`
       : ` If the next pulls fail too, try relinking: ${RELINK}`;
     return { title: `WhatsApp sync is failing (${h.lastFail.reason})`, body: `The latest pull failed ${hours(h.lastFail.at)} ago (${h.lastFail.reason}). ${since}${hint}` };
+  }
+  if (h.undecrypted) {
+    return { title: 'WhatsApp messages could not be decrypted', body: `${h.undecrypted.n} messages could not be decrypted ${hours(h.undecrypted.at)} ago, so some chats are probably missing messages. This clears by itself once a sync comes through clean; if you get this email again, relink: ${RELINK}` };
   }
   if (now - h.lastPull > STALE_MS) {
     return { title: 'WhatsApp has not synced in over a day', body: `${since} No pull has failed, so this may only mean nothing asked for messages (pulls happen when something reads, such as the end-of-day summary). Open the chats page or ask your assistant for today's messages; if that fails, this email will say why tomorrow.` };

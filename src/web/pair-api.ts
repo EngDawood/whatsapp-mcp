@@ -10,8 +10,10 @@ import type { Env, McpProps } from '../index.js';
 
 export async function completeOauth(env: Env, oauth: unknown, who: Identity) {
   const props: McpProps = { userId: who.userId, dek: who.dek.toString('base64') };
+  // Refresh tokens are issued either way, but ChatGPT asks for offline_access and may drop the link if it isn't granted
+  const asked = (oauth as { scope?: string[] }).scope ?? [];
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
-    request: oauth as any, userId: who.userId, scope: ['whatsapp'], metadata: {}, props,
+    request: oauth as any, userId: who.userId, scope: asked.includes('offline_access') ? ['whatsapp', 'offline_access'] : ['whatsapp'], metadata: {}, props,
   });
   return redirectTo;
 }

@@ -299,7 +299,7 @@ function dashboard(s) {
 
 function card(s) {
   var body = h('div', { cls: 'card-body' }), busy = importing(s);
-  var pill = busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : ['Linked', 'ok'];
+  var pill = busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : s.undecrypted ? ['Missing messages', 'warn'] : ['Linked', 'ok'];
   body.appendChild(h('div', { cls: 'card-head' }, [
     h('div', {}, [h('div', { cls: 'label', text: 'Your WhatsApp' }), s.phone ? h('div', { cls: 'phone', dir: 'ltr', text: s.phone }) : null]),
     h('span', { cls: 'pill ' + pill[1], text: pill[0] })]));
@@ -315,6 +315,7 @@ function card(s) {
     if (s.lastFail) body.appendChild(h('p', { cls: 'warnline', text: s.lastFail.reason === 'no_backlog_signal'
       ? 'WhatsApp stopped delivering new messages here. On your phone, remove this device under Linked Devices, then use "Unlink and scan again" below. Stored messages are kept.'
       : 'The latest sync failed (' + s.lastFail.reason + ', ' + ago(s.lastFail.at) + '), so newer messages may be missing.' }));
+    if (s.undecrypted) body.appendChild(h('p', { cls: 'warnline', text: fmt(s.undecrypted.n) + ' messages could not be decrypted (' + ago(s.undecrypted.at) + '), so some are probably missing. If this stays, remove this device under Linked Devices on your phone, then use "Unlink and scan again" below. Stored messages are kept.' }));
     if (s.full) body.appendChild(h('p', { cls: 'warnline' }, ['This account has reached the size limit, so new messages are no longer being added.', s.contact ? h('span', {}, [' Message ', h('a', { href: 'https://x.com/' + s.contact, rel: 'noopener', text: '@' + s.contact }), ' on X.']) : null]));
     if (s.unnamed) body.appendChild(h('p', { cls: 'muted', text: fmt(s.unnamed) + ' chats are known only by phone number. Ask your agent to find their names in your contacts.' }));
   }

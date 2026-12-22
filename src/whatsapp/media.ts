@@ -106,7 +106,8 @@ export async function downloadMedia(ref: MediaRef, maxBytes: number): Promise<Do
   if (!url) return { ok: false, expired: false, error: "the message points somewhere other than WhatsApp's file servers, so it was not fetched" };
   const res = await fetchFromWhatsApp(url);
   if (!res) return { ok: false, expired: false, error: "the download was redirected away from WhatsApp's file servers, so it was stopped" };
-  if (res.status === 404 || res.status === 410) return { ok: false, expired: true, error: `WhatsApp's copy has expired (${res.status})` };
+  // 403 is a signed link that ran out; like 404 and 410, the phone can put the file back
+  if (res.status === 403 || res.status === 404 || res.status === 410) return { ok: false, expired: true, error: `WhatsApp's copy has expired (${res.status})` };
   if (!res.ok) return { ok: false, expired: false, error: `the download failed (${res.status})` };
   const declared = Number(res.headers.get('content-length') ?? 0);
   if (declared > maxBytes + 32) return { ok: false, expired: false, error: `the file is ${mb(declared)}, over the ${mb(maxBytes)} limit` };

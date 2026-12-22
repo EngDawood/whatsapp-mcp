@@ -30,7 +30,7 @@ store.ingestMessages([
   M('s1', SARA, day + 10 * 3600, 'order shipped?', false, 'Sara'), M('s2', SARA, day + 11 * 3600, 'yes, today', true),
 ]);
 
-const live = { isPaired: async () => true, pullIfStale: async () => null, lastPull: async () => 0 };
+const live: any = { isPaired: async () => true, pullIfStale: async () => null, lastPull: async () => 0, undecrypted: async () => null };
 const h = new History(store, live, TZ, { countryCode: '966' });
 // get_media: a PDF comes back as a link (chat apps refuse a PDF inside a tool result); text stays inline
 const files: Record<string, { kind: string; mime: string; name?: string; body: string }> = {
@@ -108,6 +108,19 @@ const before = linked.length;
 check('a missing file is an error, with no link', missing.isError === true && missing.content[0].text.includes('no such file') && linked.length === before);
 const txt: any = await client.callTool({ name: 'get_media', arguments: { chat: ALI, message_id: 'txt1' } });
 check('a text file still comes back inline', txt.content[1]?.type === 'resource' && txt.content[1].resource.text === 'hello');
+// whats_new, as an assistant reads it
+const w = await call('whats_new', { hours: 1 });
+check('whats_new with nothing recent says so and gives a cursor', /^Nothing new in the last 1 hours\. Next time, pass cursor "n\d+"/.test(w), w);
+const cursor = /cursor "(n\d+)"/.exec(w)![1];
+store.ingestMessages([M('late', OLD, day - 86400, 'sent before, delivered now', false, 'Omar'), M('a3', ALI, day + 12 * 3600, 'طيب', false, 'Ali')]);
+const w2 = await call('whats_new', { cursor });
+check('after a cursor: what arrived since, however old', w2.startsWith('2 new messages in 2 chats since your last check.') && w2.includes('Omar: sent before, delivered now') && w2.indexOf('## Ali') < w2.indexOf('## Omar'), w2);
+live.pullIfStale = async () => ({ ok: false, reason: 'still_syncing', added: 3 });
+const c2 = /cursor "(n\d+)"/.exec(w2)![1];
+const w3 = await call('whats_new', { cursor: c2 });
+check('mid-backlog an empty answer never reads as nothing new', !w3.includes('Nothing new') && w3.includes("don't tell the user nothing came in"), w3);
+check('an unknown cursor is an error', Boolean(((await client.callTool({ name: 'whats_new', arguments: { cursor: 'xyz' } })) as any).isError));
+
 await client.close();
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);
