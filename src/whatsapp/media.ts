@@ -29,6 +29,22 @@ async function keysOf(mediaKey: Uint8Array, kind: MediaKind) {
   return { iv: bits.slice(0, 16), cipherKey: bits.slice(16, 48), macKey: bits.slice(48, 80) };
 }
 
+/** Encrypt a file for upload: the reverse of decryptMedia. */
+export async function encryptMedia(bytes: Uint8Array, mediaKey: Uint8Array, kind: MediaKind): Promise<Uint8Array<ArrayBuffer>> {
+  const { iv, cipherKey, macKey } = await keysOf(mediaKey, kind);
+  const aes = await crypto.subtle.importKey('raw', cipherKey, 'AES-CBC', false, ['encrypt']);
+  const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, aes, bytes as Uint8Array<ArrayBuffer>));
+  const signed = new Uint8Array(iv.length + body.length);
+  signed.set(iv);
+  signed.set(body, iv.length);
+  const hmac = await crypto.subtle.importKey('raw', macKey, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', hmac, signed)).subarray(0, MAC_LEN);
+  const file = new Uint8Array(body.length + MAC_LEN);
+  file.set(body);
+  file.set(mac, body.length);
+  return file;
+}
+
 /** Check and decrypt a downloaded file. Exported for the tests. */
 export async function decryptMedia(file: Uint8Array, mediaKey: Uint8Array, kind: MediaKind): Promise<Uint8Array | null> {
   if (file.length <= MAC_LEN) return null;

@@ -3,7 +3,7 @@
  * pair-api.ts and the chat viewer's calls in chats-api.ts; the MCP endpoint is wired in index.ts.
  */
 import { consentPage, fullPage, loginPage, pairPage, waitlistDonePage, waitlistErrorPage } from './pages.js';
-import { limitsOf } from '../account/limits.js';
+import { limitsOf, sendLimitOf } from '../account/limits.js';
 import { notify } from '../account/notify.js';
 import { xHandle } from './ui.js';
 import { APPLE_TOUCH_ICON, FAVICON_32, FAVICON_SVG, SOCIAL_CARD } from './brand.js';
@@ -95,7 +95,7 @@ export const ownerHandler = {
     // Someone signed in lands on their dashboard. Everyone else gets the front page.
     if (path === '/') {
       const who = await browserIdentity(request, env);
-      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) }));
+      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit), sends: sendLimitOf(env) > 0 }));
     }
     // The logo, and the plain-text page an assistant reads when someone pastes "set this up for me".
     const asset = (body: BodyInit, type: string) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=86400' } });
@@ -103,8 +103,8 @@ export const ownerHandler = {
     if (path === '/favicon-32.png' || path === '/favicon.ico') return asset(FAVICON_32, 'image/png');
     if (path === '/apple-touch-icon.png') return asset(APPLE_TOUCH_ICON, 'image/png');
     if (path === '/og.png') return asset(SOCIAL_CARD, 'image/png');
-    if (path === '/llms.txt') return new Response(llmsTxt(url.origin, hosted, await seatsFull(env, signupLimit)), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
-    if (path === '/privacy') return html(privacyPage(env.OPERATOR_NAME, hosted, contact, outsideProviders(env.TRANSCRIBE_MODEL).map((p) => PROVIDER_NAMES[p])));
+    if (path === '/llms.txt') return new Response(llmsTxt(url.origin, hosted, await seatsFull(env, signupLimit), sendLimitOf(env) > 0), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+    if (path === '/privacy') return html(privacyPage(env.OPERATOR_NAME, hosted, contact, outsideProviders(env.TRANSCRIBE_MODEL).map((p) => PROVIDER_NAMES[p]), sendLimitOf(env) > 0));
     if (path === '/tos') return html(tosPage(env.OPERATOR_NAME, hosted, contact));
     if (path === '/signout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': sessionCookie('', 0) } });
 
@@ -112,7 +112,7 @@ export const ownerHandler = {
     if (path === '/authorize') {
       const oauth = await env.OAUTH_PROVIDER.parseAuthRequest(request);
       const client = await env.OAUTH_PROVIDER.lookupClient(oauth.clientId);
-      return html(consentPage(client?.clientName ?? 'An app', await startSignIn(env, url.origin, { oauth }), await seatsFull(env, signupLimit), signupLimit));
+      return html(consentPage(client?.clientName ?? 'An app', await startSignIn(env, url.origin, { oauth }), await seatsFull(env, signupLimit), signupLimit, sendLimitOf(env) > 0));
     }
     if (path === '/setup') {
       return (await browserIdentity(request, env))

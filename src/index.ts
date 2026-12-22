@@ -1,5 +1,5 @@
 /**
- * whatsapp-mcp - a read-only MCP server over your own WhatsApp history.
+ * whatsapp-mcp - an MCP server over your own WhatsApp history. Read-only unless the owner turns on ALLOW_SENDING.
  *
  * OAuth (workers-oauth-provider) fronts /mcp. Approving a client means signing in (see auth.ts); if WhatsApp
  * isn't linked yet, the same flow continues into the pairing screen, so a first connection links the phone and

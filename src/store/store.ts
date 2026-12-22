@@ -13,9 +13,10 @@ import { translate, type MediaKind, type MediaRef, type Quote, type ReactEvent, 
 import type { proto } from '@whiskeysockets/baileys';
 import type { Vault } from '../account/vault.js';
 import { Names, isPlaceholder, type ChatRec, type ContactRec, type Name, type NameSources } from './names.js';
+import { Outbox, createOutbox, type Target } from './outbox.js';
 import { SearchIndex, core, fold, needsOf, words } from './search-index.js';
 
-// What each kind of blob is bound to, so one can't be swapped for another.
+// What each kind of blob is bound to, so one can't be swapped for another. Also taken: 'a' (auth-state.ts), 's' (outbox.ts).
 const MSG = 'm', CHAT = 'c', CONTACT = 'k', NAME = 'n', ALIAS = 'l', NOTE = 'o';
 
 interface MsgBlob { b: string; p?: string; s?: string; m?: MediaRef; t?: string; q?: Quote } // body, push name, sender jid, media, transcript, quoted
@@ -48,6 +49,7 @@ function createTables(sql: SqlStorage) {
     );
     CREATE INDEX IF NOT EXISTS notes_chat ON notes (chat);
   `);
+  createOutbox(sql);
   createDerived(sql);
 }
 
@@ -281,10 +283,13 @@ export class Store extends RpcTarget {
   private aliasMap: Map<string, string> | null = null;
 
   private index: SearchIndex;
+  /** Messages prepared for sending. An instance field, so it is out of reach over RPC. */
+  readonly outbox: Outbox;
 
   constructor(private sql: SqlStorage, private tx: <T>(fn: () => T) => T, private vault: Vault) {
     super();
     this.index = new SearchIndex(sql, vault, (data) => vault.open<MsgBlob>(data, MSG).b);
+    this.outbox = new Outbox(sql, vault);
   }
 
   private pj = (jid: string) => this.vault.pid('jid', jid);
@@ -890,6 +895,27 @@ export class Store extends RpcTarget {
   media(chat: string, id: string): { ref?: MediaRef; transcript?: string } | null {
     const m = this.blobOf(chat, id);
     return m ? { ref: m.blob.m, transcript: m.blob.t } : null;
+  }
+
+  /** Is there a conversation here already? Sending is limited to those. */
+  hasChat(jid: string): boolean { return this.chatStats().has(this.pj(jid)); }
+
+  /** A message to reply or react to, as the other side knows it: a transcript is this server's, so it is left out. */
+  target(chat: string, id: string): Target | null {
+    const r = this.sql.exec<{ from_me: number; type: string; data: ArrayBuffer }>(`SELECT from_me, type, data FROM messages WHERE chat = ? AND id = ?`, this.pj(chat), id).toArray()[0];
+    if (!r || r.type === 'reaction' || r.type === 'deleted') return null;
+    const b = this.vault.open<MsgBlob>(r.data, MSG);
+    const said = b.t ? b.b.slice(0, b.b.length - transcriptSuffix(b.t).length) : b.b;
+    return { id, fromMe: Boolean(r.from_me), sender: r.from_me ? null : b.s ?? null, type: r.type, said };
+  }
+
+  /** The encoded message a phone asks for again, only if it is asking from the chat it was sent to. */
+  sentMessage(key: { id?: string | null; remoteJid?: string | null }): Uint8Array | null {
+    const m = key.id ? this.outbox.sent(key.id) : null;
+    if (!m) return null;
+    const from = this.norm(key.remoteJid);
+    // an anonymous id with no known number can't be compared; the message id itself is random, so only a recipient has it
+    return from && from !== m.chat && !from.endsWith('@lid') && !m.chat.endsWith('@lid') ? null : m.message;
   }
 
   /** Where the phone re-uploaded a file to, after WhatsApp's copy expired. */

@@ -81,6 +81,11 @@
 	"vars": {
 		"TIMEZONE": "Asia/Riyadh",
 		"DEFAULT_COUNTRY_CODE": "966",
+		// "true" adds the sending tools (prepare_message, prepare_reaction, send_prepared). Sending from an unofficial client
+		// raises the risk of WhatsApp banning the number: read "Sending" in the README first. "false" takes the tools away.
+		"ALLOW_SENDING": "false",
+		// Most sends in any 24 hours, failed tries included.
+		"SEND_DAILY_LIMIT": "30",
 		// Voice notes, only when asked: Groq's Whisper large-v3, then Mistral's Voxtral if Groq fails, both through the
 		// account's `default` AI Gateway, which holds their keys (Provider Keys). Workers AI always ends the list.
 		// Needs the secret AI_GATEWAY_TOKEN; without it, only Workers AI runs.

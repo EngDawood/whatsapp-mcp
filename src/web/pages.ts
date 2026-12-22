@@ -5,10 +5,10 @@ export function messagePage(title: string, text: string, status?: { href: string
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
 }
 
-export function consentPage(clientName: string, signInUrl: string, full = false, limit = 0) {
+export function consentPage(clientName: string, signInUrl: string, full = false, limit = 0, sends = false) {
   return page('Allow access', `
-<h1>Give ${esc(clientName)} read access?</h1>
-<p>It will be able to search and read your WhatsApp messages, and to save names for phone numbers. It can't send anything.</p>
+<h1>Give ${esc(clientName)} ${sends ? 'access to read and send' : 'read access'}?</h1>
+<p>It will be able to search and read your WhatsApp messages, and to save names for phone numbers. ${sends ? 'Sending is turned on for this server, so it will also be able to send messages, files and reactions as you.' : "It can't send anything."}</p>
 ${full ? `<p class="notice">New signups are closed for now: ${limit ? `all ${limit.toLocaleString()} spots` : 'every spot'} are taken. If you already have an account, continue. If not, <a href="/#waitlist">join the waitlist</a> and I'll email you when a spot opens.</p>` : ''}
 <a class="button" href="${esc(signInUrl)}">Continue</a>
 <p class="muted" style="margin-top:20px"><a href="/privacy">Privacy policy</a> and <a href="/tos">terms of service</a></p>`);

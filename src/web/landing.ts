@@ -32,11 +32,13 @@ const SCENE = { q: 'When did Dana say the flights were booked?', found: 'Searche
 const STATUS = 'Searching WhatsApp messages...';
 
 /** What an assistant reads when someone pastes "set this up for me". Plain text, no markup. */
-export function llmsTxt(origin: string, hosted: boolean, full = false): string {
+export function llmsTxt(origin: string, hosted: boolean, full = false, sends = false): string {
   const mcp = `${origin}/mcp`;
   return `# WhatsApp MCP
 
-A read-only MCP server that lets an AI assistant search and read the user's own WhatsApp messages. It cannot send, edit or delete anything. Open source: ${REPO}
+${sends
+  ? "An MCP server that lets an AI assistant search and read the user's own WhatsApp messages, and send messages the user approves. It cannot edit or delete anything."
+  : "A read-only MCP server that lets an AI assistant search and read the user's own WhatsApp messages. It cannot send, edit or delete anything."} Open source: ${REPO}
 ${hosted && full ? `
 ## Full right now
 
@@ -70,7 +72,7 @@ ${hosted ? '- It is a free beta with limited seats, and each account has a size 
  * `signupLimit` and `maxMessages` are the caps in force, 0 for none. `contact` is the operator's X handle.
  * `full` means every seat is taken: the page says so up front and offers the waitlist instead of a signup.
  */
-export function landingPage(origin: string, hosted = false, caps: { signupLimit?: number; maxMessages?: number; contact?: string; full?: boolean } = {}): string {
+export function landingPage(origin: string, hosted = false, caps: { signupLimit?: number; maxMessages?: number; contact?: string; full?: boolean; sends?: boolean } = {}): string {
   const full = hosted && Boolean(caps.full);
   const mcp = `${origin}/mcp`;
   const claudeCode = `claude mcp add --transport http whatsapp ${mcp}`;
@@ -80,7 +82,7 @@ export function landingPage(origin: string, hosted = false, caps: { signupLimit?
   const host = new URL(origin).host;
   const pasteMessage = `Set up WhatsApp for me via ${host}. Read ${origin}/llms.txt and walk me through it.`;
   const first = SCENE;
-  const description = `${subline} Read-only, stored encrypted, open source.`;
+  const description = `${subline} ${caps.sends ? 'Stored' : 'Read-only, stored'} encrypted, open source.`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -249,7 +251,9 @@ footer p { margin: 0; max-width: none; }
     <div>
       <h2>What you can count on</h2>
       <ul class="facts yes">
-        <li><strong>It only reads.</strong>It can search and read your messages and remember names you give it. It can't send, edit or delete anything in WhatsApp.</li>
+        ${caps.sends
+          ? '<li><strong>It sends only in two steps.</strong>Your assistant prepares a message for you to check, then sends it. It can\'t edit or delete anything in WhatsApp.</li>'
+          : '<li><strong>It only reads.</strong>It can search and read your messages and remember names you give it. It can\'t send, edit or delete anything in WhatsApp.</li>'}
         <li><strong>Your messages are stored encrypted.</strong>${hosted
           ? 'The key comes from your Google sign-in and is never stored next to your messages, so a leaked database, a stolen backup or a peek inside the hosting account shows only noise.'
           : 'The key is made from your password and never stored in the clear. Without the password the stored copy is unreadable to everyone, including anyone with access to the database. There is no master key.'}</li>
@@ -264,7 +268,7 @@ footer p { margin: 0; max-width: none; }
         ${hosted
           ? '<li><strong>Your copy can disappear.</strong>Your messages are still in WhatsApp. This is only a copy, so if it is ever lost you link again and it imports what WhatsApp sends.</li>'
           : '<li><strong>A lost password can\'t be reset.</strong>Your messages are still in WhatsApp. This is only a copy, so you link again and it imports what WhatsApp sends.</li>'}
-        <li><strong>WhatsApp discourages this.</strong>It connects the way WhatsApp Web does, through an unofficial library, which WhatsApp's terms discourage. There is a small chance WhatsApp restricts the account, so use it on your own account, read-only.</li>
+        <li><strong>WhatsApp discourages this.</strong>It connects the way WhatsApp Web does, through an unofficial library, which WhatsApp's terms discourage. ${caps.sends ? 'Sending raises the chance that WhatsApp restricts the account' : 'There is a small chance WhatsApp restricts the account, so use it on your own account, read-only'}.</li>
         ${hosted && (caps.signupLimit || caps.maxMessages)
           ? `<li><strong>Spots are limited.</strong>${[caps.signupLimit ? `This service takes ${caps.signupLimit.toLocaleString()} people` : '', caps.maxMessages ? `${caps.signupLimit ? ' and ' : 'It takes '}accounts of up to ${caps.maxMessages.toLocaleString()} messages` : ''].join('')}. Anything bigger can run its own copy${caps.contact ? `, or message ${xLink(caps.contact)} on X` : ''}.</li>`
           : ''}

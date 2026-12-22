@@ -11,15 +11,17 @@
  */
 import { RpcTarget } from 'cloudflare:workers';
 import { liveIntervals } from '../platform/polyfills.js';
-import { makeWASocket, DisconnectReason, fetchLatestWaWebVersion } from '@whiskeysockets/baileys';
+import { makeWASocket, DisconnectReason, fetchLatestWaWebVersion, generateMessageIDV2, generateWAMessageFromContent, proto } from '@whiskeysockets/baileys';
 import type { WASocket } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-generator';
 import type { sqliteAuthState } from './auth-state.js';
 import { initSchema, type Store } from '../store/store.js';
 import type { MediaKind, MediaRef } from './translate.js';
 import { downloadMedia } from './media.js';
+import { TEXT_MAX, authorOf, contentOf, fetchFile, isEmoji, uploadFile } from './send.js';
+import type { OutFile, Outgoing } from '../store/outbox.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
-import { limitsOf, verdict } from '../account/limits.js';
+import { limitsOf, sendLimitOf, verdict } from '../account/limits.js';
 import { contactText, xHandle } from '../web/ui.js';
 import type { Env } from '../index.js';
 
@@ -53,6 +55,10 @@ const PULL_MAX_MS = 5 * 60_000;
 /** How long a caller waits for a pull. MCP clients give up at 60s. */
 const PULL_WAIT_MS = 50_000;
 const REUPLOAD_WAIT_MS = 30_000;
+/** How long a send waits for WhatsApp's answer. */
+const ACK_WAIT_MS = 25_000;
+/** How long the session stays after a send: a phone that couldn't open the message asks for it again within seconds. */
+const SEND_LINGER_MS = 8_000;
 /** Largest file get_media hands back. Bigger ones would swamp an agent's context anyway. */
 export const MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 
@@ -84,6 +90,13 @@ export interface Host {
   /** Drop this open account (after its data is erased). */
   forget(): void;
 }
+
+/** What a prepared message will be, for the owner to check. */
+export type Prepared =
+  | { ok: true; id: string; file?: Pick<OutFile, 'name' | 'mime' | 'size' | 'image'>; about?: string; left: number }
+  | { ok: false; error: string };
+/** `unknown`: it went out but WhatsApp never confirmed, so sending again could make a second copy. */
+export type SendResult = { ok: true; chat: string; id: string } | { ok: false; retry: boolean; unknown?: boolean; error: string };
 
 export class Account extends RpcTarget {
   private session: Promise<SessionResult> | null = null;
@@ -246,7 +259,7 @@ export class Account extends RpcTarget {
     await this.logout();
     // chat_stats and lid_senders go first, so deleting the messages doesn't run the stats triggers row by row
     this.host.ctx.storage.sql.exec(`DROP TRIGGER IF EXISTS chat_stats_ad`);
-    for (const t of ['chat_stats', 'lid_senders', 'messages', 'chats', 'contacts', 'custom_names', 'alias', 'notes']) this.host.ctx.storage.sql.exec(`DELETE FROM ${t}`);
+    for (const t of ['chat_stats', 'lid_senders', 'messages', 'chats', 'contacts', 'custom_names', 'alias', 'notes', 'outbox']) this.host.ctx.storage.sql.exec(`DELETE FROM ${t}`);
     initSchema(this.host.ctx.storage.sql); // puts the trigger back
     this.store.reset();
   }
@@ -371,6 +384,102 @@ export class Account extends RpcTarget {
     return out;
   }
 
+  // ---------- sending ----------
+
+  /**
+   * Check a message and keep it as a draft; nothing goes to WhatsApp. A file is downloaded here so the owner sees what
+   * it really is, and only its fingerprint is kept: sendDraft fetches it again and stops if it changed.
+   */
+  async prepareSend(m: { chat: string; text?: string; fileUrl?: string; fileName?: string; target?: string; emoji?: string }): Promise<Prepared> {
+    const no = (error: string): Prepared => ({ ok: false, error });
+    const limit = sendLimitOf(this.host.env);
+    if (!limit) return no('sending is turned off on this server');
+    if (!this.auth.isPaired()) return no('WhatsApp is not linked');
+    if (!/@(s\.whatsapp\.net|lid|g\.us)$/.test(m.chat) || !this.store.hasChat(m.chat)) return no('there is no conversation with them here. Only existing chats can be written to; a first message has to come from the phone');
+    const left = limit - this.store.outbox.tried();
+    if (left <= 0) return no(`the limit of ${limit} messages in 24 hours is used up`);
+    const out: Outgoing = { chat: m.chat };
+    if (m.target) {
+      const t = this.store.target(m.chat, m.target);
+      if (!t) return no('there is no message with that id in that chat to answer');
+      out.target = t;
+    }
+    if (m.emoji !== undefined) {
+      if (!out.target) return no('a reaction needs the message it is for');
+      if (!isEmoji(m.emoji)) return no('a reaction has to be one emoji');
+      out.emoji = m.emoji;
+    } else {
+      const text = m.text?.trim();
+      if (!text && !m.fileUrl) return no('there is nothing to send');
+      if (text && text.length > TEXT_MAX) return no(`the text is over ${TEXT_MAX} characters`);
+      if (text) out.text = text;
+      if (m.fileUrl) {
+        const f = await fetchFile(m.fileUrl, m.fileName);
+        if (!f.ok) return no(f.error);
+        out.file = { url: m.fileUrl, name: f.name, mime: f.mime, size: f.bytes.length, sha256: f.sha256, image: f.image };
+      }
+    }
+    const { file, target } = out;
+    return {
+      ok: true, id: this.store.outbox.add(out), left,
+      ...(file ? { file: { name: file.name, mime: file.mime, size: file.size, image: file.image } } : {}), ...(target ? { about: target.said } : {}),
+    };
+  }
+
+  /** Send a draft, once. A failure before anything left the server gives the draft back; after that it is spent. */
+  async sendDraft(id: string): Promise<SendResult> {
+    const box = this.store.outbox;
+    const limit = sendLimitOf(this.host.env);
+    if (!limit) return { ok: false, retry: false, error: 'sending is turned off on this server' };
+    const c = box.claim(id, limit);
+    if (!c.ok) {
+      const error = {
+        none: 'there is no prepared message with that id', expired: 'that prepared message is too old; prepare it again',
+        limit: `the limit of ${limit} messages in 24 hours is used up`, sending: 'that message is being sent, or was cut off while it was', sent: 'that message was already sent',
+        failed: 'that message was already tried and WhatsApp refused it', unknown: 'that message was already tried and WhatsApp never confirmed it',
+      }[c.why];
+      return { ok: false, retry: false, ...(c.why === 'unknown' || c.why === 'sending' ? { unknown: true } : {}), error };
+    }
+    const out = c.out;
+    let gone = false; // set right before the message is handed to WhatsApp
+    try {
+      let bytes: Uint8Array | null = null;
+      if (out.file) {
+        const f = await fetchFile(out.file.url, out.file.name);
+        if (!f.ok) throw new Error(f.error);
+        if (f.sha256 !== out.file.sha256) throw new Error('the file behind the link changed since it was prepared; prepare it again');
+        bytes = f.bytes;
+      }
+      return await this.withSocket(async (sock): Promise<SendResult> => {
+        const me = this.auth.state.creds.me!;
+        const author = await authorOf(sock, out, me);
+        const up = bytes ? await uploadFile(sock, bytes, out.file!.image) : undefined;
+        const msg = generateWAMessageFromContent(out.chat, contentOf(out, author, up), { userJid: me.id, messageId: generateMessageIDV2(me.id) });
+        const wa = msg.key.id!;
+        box.built(id, wa, proto.Message.encode(msg.message!).finish());
+        gone = true;
+        // listen first: the answer can come before relayMessage returns. Undefined means it never came.
+        const ack = sock.waitForMessage<{ attrs: Record<string, string> }>(wa, ACK_WAIT_MS).catch(() => undefined);
+        const relayed = sock.relayMessage(out.chat, msg.message!, { messageId: wa });
+        relayed.catch(() => {}); // it may still fail after the wait ran out
+        const answer = await Promise.race([ack, relayed.then(() => ack)]);
+        this.lingerUntil = Date.now() + SEND_LINGER_MS;
+        const code = answer?.attrs?.error;
+        box.finish(id, !answer ? 'unknown' : code ? 'failed' : 'sent');
+        this.host.note(`send: ${!answer ? 'no answer' : code ? `refused ${code}` : 'ok'}`, true);
+        if (!answer) return { ok: false, retry: false, unknown: true, error: 'WhatsApp did not confirm it' };
+        if (code) return { ok: false, retry: false, error: `WhatsApp refused it (code ${code})${code === '463' ? '. That means the number is restricted from messaging this person: stop sending and check the phone' : ''}` };
+        this.store.ingestMessages([msg]); // WhatsApp doesn't send our own message back to us
+        return { ok: true, chat: out.chat, id: wa };
+      });
+    } catch (e: any) {
+      this.host.note(`send: ${gone ? 'failed while sending' : 'failed before sending'}`, true);
+      if (gone) box.finish(id, 'unknown');
+      else box.release(id);
+      return { ok: false, retry: !gone, ...(gone ? { unknown: true } : {}), error: e?.message ?? 'unknown error' };
+    }
+  }
+
   /** Ask the phone to put an expired file back on WhatsApp's servers. */
   private async reupload(id: string, ref: MediaRef): Promise<{ path?: string; url?: string }> {
     const field = `${ref.k}Message`;
@@ -406,8 +515,10 @@ export class Account extends RpcTarget {
   // ---------- the session ----------
 
   private sock: WASocket | null = null;
-  /** Callers waiting on the open socket (a media re-upload). A session doesn't end for being idle while any wait. */
+  /** Callers using the open socket (a media re-upload, a send). A session doesn't end for being idle while any wait. */
   private holds = 0;
+  /** A session doesn't end before this: set after a send. */
+  private lingerUntil = 0;
 
   private async runSession(opts: { pairing: boolean; maxMs: number; idleMs: number }): Promise<SessionResult> {
     const started = Date.now();
@@ -479,7 +590,8 @@ export class Account extends RpcTarget {
           syncFullHistory: true,
           markOnlineOnConnect: false, // stay invisible so the phone keeps notifying
           generateHighQualityLinkPreview: false,
-          getMessage: async () => undefined,
+          // a phone that couldn't open a message we sent asks for it again
+          getMessage: async (key) => { const m = this.store.sentMessage(key); return m ? proto.Message.decode(m) : undefined; },
         });
         this.sock = sock;
 
@@ -550,7 +662,7 @@ export class Account extends RpcTarget {
         const paired = this.auth.isPaired();
         if (opts.pairing && !paired && now - this.lastPoll > PAIR_ABANDON_MS) return void finish('abandoned');
         if (!paired) return; // waiting on a scan
-        if (this.holds) return;
+        if (this.holds || now < this.lingerUntil) return;
         if (!opts.pairing && openedAt && !backlogDelivered && now - openedAt > NO_SIGNAL_MS && now - lastActivity > NO_SIGNAL_QUIET_MS) {
           return void finish(NO_BACKLOG_SIGNAL);
         }

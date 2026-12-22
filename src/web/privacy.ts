@@ -7,8 +7,8 @@ import { esc, page, xLink } from './ui.js';
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
 
 /** outside: providers outside Cloudflare that voice notes go to, in order (from TRANSCRIBE_MODEL); empty when none. */
-export function privacyPage(operator?: string, hosted = false, contact?: string, outside: string[] = []) {
-  return page('Privacy policy', hosted ? hostedPolicy(operator, contact, outside) : ownPolicy(operator, contact, outside));
+export function privacyPage(operator?: string, hosted = false, contact?: string, outside: string[] = [], sends = false) {
+  return page('Privacy policy', hosted ? hostedPolicy(operator, contact, outside) : ownPolicy(operator, contact, outside, sends));
 }
 
 /** Where a voice note's audio goes when someone asks for a transcript. */
@@ -23,7 +23,7 @@ const encryption = (hosted: boolean) => hosted ? `<p><strong>Encryption.</strong
 <p>This is encryption at rest, not end-to-end. While you or an agent you connected is making a request, the server holds your key in memory and works with your messages in plain text. Someone who controls the server's code could change it to capture passwords. The code is open source so it can be checked.</p>
 <p><strong>If you lose your password, your stored messages cannot be recovered</strong> by anyone. You can start again by linking WhatsApp again, and you get whatever history WhatsApp sends.</p>`;
 
-function ownPolicy(operator?: string, contact?: string, outside: string[] = []) {
+function ownPolicy(operator?: string, contact?: string, outside: string[] = [], sends = false) {
   return `
 <h1>Privacy policy</h1>
 <p class="muted">Last updated December 5, 2026</p>
@@ -40,7 +40,8 @@ function ownPolicy(operator?: string, contact?: string, outside: string[] = []) 
 <h2>What it keeps</h2>
 <p>Message text, chat and contact names, names the owner or their agent saved for phone numbers, and the WhatsApp session credentials. All of it lives in a database inside the owner's own Cloudflare account. This software stores nothing anywhere else.</p>
 <p><strong>Photos, voice notes and documents</strong> are not kept as files. The server keeps, with each message, what it needs to fetch the file from WhatsApp, and fetches it only when the owner's agent asks, passing it to the agent without storing it. When the owner or their agent asks for a voice note to be transcribed, ${speech(outside, true)}, and the transcript is kept with the message.</p>
-${encryption(false)}
+${sends ? `<p><strong>Messages it sends.</strong> The owner has turned on sending, so an agent they connect can prepare a message, file or reaction and send it as the owner. Both are kept encrypted, the sent ones so WhatsApp can deliver them again if a phone could not open them. Preparing a new message clears unsent ones older than a day and sent ones older than two weeks. A file to send is downloaded from the link the agent gives, passed to WhatsApp, and not kept.</p>
+` : ''}${encryption(false)}
 
 <h2>Who can see it</h2>
 <p>Only the owner, and the AI agents the owner chooses to connect. When an agent searches or reads messages, the text it reads goes to whoever runs that agent, for example the company behind the AI model, under the owner's own agreement with them. Cloudflare hosts the data as infrastructure.</p>

@@ -1,12 +1,13 @@
 # whatsapp-mcp (EngDawood fork)
 
-A single-user, read-only MCP server over the owner's WhatsApp Business chats, running on the owner's Cloudflare Workers Paid account at `https://whatsapp-mcp.engdawood.workers.dev`. The owner's assistant (Meta Muse, Claude) uses it for an end-of-day summary, reminders about customers waiting on a reply, and notes about customers. Imported as one commit from [finereli/whatsapp-mcp](https://github.com/finereli/whatsapp-mcp) (MIT); `README.md` documents this deployment (setup, tools, ban-risk practice) and the architecture, crypto and data model; upstream's multi-user and Docker docs were dropped from it.
+A single-user MCP server, read-only unless `ALLOW_SENDING` is on, over the owner's WhatsApp Business chats, running on the owner's Cloudflare Workers Paid account at `https://whatsapp-mcp.engdawood.workers.dev`. The owner's assistant (Meta Muse, Claude) uses it for an end-of-day summary, reminders about customers waiting on a reply, and notes about customers. Imported as one commit from [finereli/whatsapp-mcp](https://github.com/finereli/whatsapp-mcp) (MIT); `README.md` documents this deployment (setup, tools, ban-risk practice) and the architecture, crypto and data model; upstream's multi-user and Docker docs were dropped from it.
 
 ## Invariants
 
 Hold these on every change:
 
-- **Read-only to WhatsApp.** Tools read, search and keep notes on this server. Sending, marking read and editing on WhatsApp stay out; the session runs with `markOnlineOnConnect: false` so the phone keeps notifying.
+- **Read-only to WhatsApp unless the owner turns sending on.** `ALLOW_SENDING` is off by default, and off means the sending tools aren't registered and `Account` refuses (`sendLimitOf` in `src/account/limits.ts`). Marking read and editing on WhatsApp stay out; the session runs with `markOnlineOnConnect: false` so the phone keeps notifying.
+- **Sending is two steps and bounded.** `prepareSend` drafts, `sendDraft` sends a draft at most once; existing chats only, `SEND_DAILY_LIMIT` per 24 hours, no bulk tool. After a message may have left the server it is never retried automatically. Both live in `src/whatsapp/account.ts`, the drafts in `src/store/outbox.ts`, the wire content in `src/whatsapp/send.ts`.
 - **Single-user mode.** Sign-in is the `WA_OWNER_PASSWORD` secret; `OPEN_SIGNUP` stays unset, so the finereli login service is never used.
 - **Everything the owner owns is sealed** with the account key (`Vault`): message text, names, notes. A new table that holds user content stores a keyed hash (`vault.pid`) for anything it indexes and a sealed blob for the rest, with its own AAD letter (see the constants at the top of `src/store/store.ts`).
 - **Audio leaves Cloudflare only by choice, and only when asked.** Voice notes are transcribed on request (the tool or the chats page button), never on arrival. `TRANSCRIBE_MODEL` lists `groq/...` and `mistral/...` steps tried in order through AI Gateway with logging off per request, then Workers AI; the privacy page and the `transcribe_audio` description name the providers from that setting. A new outside provider is added in `GATEWAY_PATHS` and `PROVIDER_NAMES` in `src/whatsapp/transcribe.ts`.
@@ -34,13 +35,14 @@ Hold these on every change:
 - **Time.** `TIMEZONE` wins over the zone saved at sign-up (`WhatsAppStore.timezone`). Day windows for tools come from `src/history/zone.ts`.
 - **Waiting on a reply.** `unanswered` and `digest` in `src/store/store.ts` share one rule: the owner's reaction counts as a reply, the customer's reaction is not a new message, groups never wait.
 - **Pull failures.** A pull's reason is shown in four places: `refresh` in `src/history/history.ts`, `link_status` and `sync_now` in `src/mcp/server.ts`, the chats page status line, and the daily email in `src/whatsapp/health.ts`. A new failure reason that needs specific advice (like `no_backlog_signal` → relink) goes in all of them.
+- **What the pages promise.** Whether the server can send is stated on the consent page, landing page, `llms.txt` and privacy page, and in the MCP `instructions`; each takes it from `sendLimitOf`.
 - **Agent guidance.** The MCP `instructions` string and each tool's `description` in `src/mcp/server.ts` are what Muse and Claude read to decide which tool to call. When adding or changing a tool, update them there; that string is the single source of truth for how assistants use the server.
 
 ## Making a change
 
 1. Work on a feature branch; the owner merges to `main` and deploys with `npm run deploy`.
 2. `npm ci` (not `npm install`): `postinstall` regex-patches the pinned `whatsapp-rust-bridge`, and a different version breaks it.
-3. Add tests beside the code they cover: `test/store.test.mts` runs the real `Store` on `node:sqlite`; `test/history.test.mts` checks the reader's rules over a real Store; `test/names.test.mts` and `test/translate.test.mts` cover those modules alone; `test/digest-render.test.mts` drives the real MCP server in-process through `buildServer` over a History reader, which is how tool output is checked. `npm test` runs every `test/*.test.mts`; `cloudflare:workers` is shimmed in `test/ts-resolve.mjs`.
+3. Add tests beside the code they cover: `test/store.test.mts` runs the real `Store` on `node:sqlite`; `test/history.test.mts` checks the reader's rules over a real Store; `test/send.test.mts` runs the sending path on a real `Account` with a fake socket; `test/names.test.mts` and `test/translate.test.mts` cover those modules alone; `test/digest-render.test.mts` drives the real MCP server in-process through `buildServer` over a History reader, which is how tool output is checked. `npm test` runs every `test/*.test.mts`; `cloudflare:workers` is shimmed in `test/ts-resolve.mjs`.
 4. Done means all three are green: `npm test`, `npm run typecheck`, and `npx wrangler deploy --dry-run --outdir /tmp/dryrun` (proves the bundle builds).
 5. README tool table and this file updated if a tool, secret, or invariant changed.
 
