@@ -2,9 +2,7 @@
  * The privacy policy. It describes what this code actually does, so if you change what gets stored
  * or who can see it, change this page too.
  */
-import { esc, page, xLink } from './ui.js';
-
-const REPO = 'https://github.com/finereli/whatsapp-mcp';
+import { REPO, esc, page, xLink } from './ui.js';
 
 /** outside: providers outside Cloudflare that voice notes go to, in order (from TRANSCRIBE_MODEL); empty when none. */
 export function privacyPage(operator?: string, hosted = false, contact?: string, outside: string[] = [], sends = false) {

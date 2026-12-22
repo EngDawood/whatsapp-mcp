@@ -3,14 +3,10 @@
  * doesn't promise. Nothing private on it, since anyone can load it.
  */
 
-import { baseCss, copyScript, esc, iconLinks, xLink } from './ui.js';
+import { REPO, baseCss, copyScript, esc, iconLinks, xLink } from './ui.js';
 import { guideShortLines } from './guide-page.js';
 import { fullLine, waitlistCss, waitlistForm } from './pages.js';
 
-const REPO = 'https://github.com/finereli/whatsapp-mcp';
-const REPO_API = 'https://api.github.com/repos/finereli/whatsapp-mcp';
-
-const starIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3 6.1 20.6l1.3-6.6L2.5 9.4l6.6-.8z"/></svg>`;
 const githubIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>`;
 const sendIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
 const checkIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
@@ -108,7 +104,7 @@ main { max-width: none; padding: 0; }
 .top { display: flex; align-items: center; justify-content: space-between; padding-top: 22px; padding-bottom: 6px; }
 .brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; font: 600 1.05rem/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 .brand img { width: 34px; height: 34px; display: block; }
-.top .muted a { text-decoration: none; }
+.top a.muted { text-decoration: none; }
 
 .hero { display: grid; gap: 44px; padding-top: 44px; padding-bottom: 28px; }
 @media (min-width: 940px) { .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 64px; align-items: center; padding-top: 72px; padding-bottom: 44px; } }
@@ -119,8 +115,6 @@ h1 { font-size: clamp(2.6rem, 9vw, 4.2rem); margin-bottom: 14px; }
 ${waitlistCss}.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 10px; }
 .repo { display: inline-flex; align-items: center; gap: 9px; padding: 12px 16px; border-radius: 10px; border: 1.5px solid var(--ink); text-decoration: none; font: 600 0.95rem/1 ui-sans-serif, system-ui, sans-serif; }
 .repo:hover { background: var(--code); }
-.repo .count { display: none; align-items: center; gap: 5px; padding-left: 10px; margin-left: 2px; border-left: 1.5px solid var(--rule); }
-.repo .count.on { display: inline-flex; }
 .oss { margin: 0 0 30px; }
 
 .agents { max-width: 30rem; }
@@ -189,7 +183,7 @@ footer p { margin: 0; max-width: none; }
 <body>
 <header class="wrap top">
   <a class="brand" href="/" aria-label="WhatsApp MCP home"><img src="/favicon.svg" alt="" width="34" height="34">WhatsApp MCP</a>
-  <span class="muted">${xLink('finereli')}</span>
+  <a class="muted" href="/setup">Sign in</a>
 </header>
 
 <main>
@@ -204,9 +198,9 @@ footer p { margin: 0; max-width: none; }
     </div>` : ''}
     <div class="actions">
       ${full ? '' : `<a class="button" href="/setup">${hosted ? 'Get started' : 'Link WhatsApp'}</a>`}
-      <a class="repo" href="${REPO}" rel="noopener">${githubIcon}<span>Open source on GitHub</span><span class="count" id="stars">${starIcon}<span id="starCount"></span></span></a>
+      <a class="repo" href="${REPO}" rel="noopener">${githubIcon}<span>Open source on GitHub</span></a>
     </div>
-    <p class="muted oss">MIT licensed. ${hosted ? 'Use this one, or run your own copy.' : 'Read it, change it, fork it.'} Built by ${xLink('finereli')}.</p>
+    <p class="muted oss">MIT licensed. ${hosted ? 'Use this one, or run your own copy.' : 'Read it, change it, fork it.'}</p>
 
     <div class="agents" role="group" aria-labelledby="agents-h"${full ? ' hidden' : ''}>
       <h2 id="agents-h">Or have your assistant set it up</h2>
@@ -280,14 +274,7 @@ footer p { margin: 0; max-width: none; }
 </section>
 </main>
 <script>${copyScript}
-${landingScript(SCENE, pasteMessage)}
-(function () {
-  fetch(${JSON.stringify(REPO_API)}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-    if (!j || typeof j.stargazers_count !== 'number') return;
-    document.getElementById('starCount').textContent = j.stargazers_count.toLocaleString();
-    document.getElementById('stars').className = 'count on';
-  }).catch(function () {});
-})();</script>
+${landingScript(SCENE, pasteMessage)}</script>
 </body>
 </html>`;
 }
