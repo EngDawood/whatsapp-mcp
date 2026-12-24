@@ -15,8 +15,9 @@ import { handleMcp } from './mcp/server.js';
 import { serveStaticBearer } from './mcp/bearer.js';
 import { ownerHandler } from './web/routes.js';
 import { accountStub, seatRegistry, serverMode, signupLimitOf, userIdFor, type AuthEnv } from './account/auth.js';
+import { slotsOf } from './account/numbers.js';
 import { notify } from './account/notify.js';
-import { healthAlert } from './whatsapp/health.js';
+import { accountAlerts } from './whatsapp/health.js';
 
 export { WhatsAppStore };
 export { Registry } from './account/registry.js';
@@ -70,9 +71,10 @@ export default {
    */
   async scheduled(_event: ScheduledController, env: Env) {
     if (serverMode(env) === 'single') {
-      const alert = healthAlert(await accountStub(env, userIdFor(env)).health(), Date.now());
-      console.log(JSON.stringify({ health: alert ? alert.title : 'ok' }));
-      if (alert) await notify(env, alert.title, alert.body);
+      const slots = await slotsOf(env, userIdFor(env));
+      const alerts = accountAlerts(await Promise.all(slots.map((s) => accountStub(env, userIdFor(env), s).health())), Date.now());
+      console.log(JSON.stringify({ health: alerts.length ? alerts.map((a) => a.title) : 'ok' }));
+      for (const a of alerts) await notify(env, a.title, a.body);
       return;
     }
     if (serverMode(env) !== 'multi') return;

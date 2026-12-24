@@ -6,6 +6,7 @@
 import { connect } from '../history/connect.js';
 import { FRESH } from '../history/history.js';
 import { json } from './http.js';
+import { numbersOf, slotOf } from '../account/numbers.js';
 import { browserIdentity } from './guard.js';
 import type { Env } from '../index.js';
 
@@ -19,12 +20,14 @@ export async function chatsApi(request: Request, env: Env, url: URL): Promise<Re
   if (request.headers.get('x-wa') !== '1' && url.pathname !== '/api/media') return json({ error: 'missing header' }, 400);
   const arg = (k: string) => url.searchParams.get(k) ?? '';
   const int = (k: string, def: number, max: number) => Math.max(1, Math.min(max, Number(arg(k)) || def));
+  const slot = slotOf(url); // which WhatsApp number (?n=2)
+  if (!slot) return json({ error: 'no such number' }, 400);
   try {
-    const { account, history: h } = await connect(env, who);
+    const { account, history: h } = await connect(env, { ...who, slot });
     switch (url.pathname) {
       case '/api/chats': {
-        const [chats, paired, lastPull, link] = await Promise.all([h.chatList(arg('q') || undefined, int('limit', 1000, 5000)), h.isPaired(), h.lastPull(), account.linkInfo()]);
-        return json({ chats, paired, lastPull, lastFail: link.lastFail, undecrypted: link.undecrypted, transcribe: Boolean(env.AI) });
+        const [chats, paired, lastPull, link, numbers] = await Promise.all([h.chatList(arg('q') || undefined, int('limit', 1000, 5000)), h.isPaired(), h.lastPull(), account.linkInfo(), numbersOf(env, who)]);
+        return json({ chats, numbers, paired, lastPull, lastFail: link.lastFail, undecrypted: link.undecrypted, transcribe: Boolean(env.AI) });
       }
       case '/api/messages': {
         if (!arg('chat')) return json({ error: 'chat is required' }, 400);

@@ -77,7 +77,7 @@ export class History {
     readonly store: Records,
     private live: Live,
     readonly tz: string,
-    private opts: { countryCode?: string; now?: () => number } = {},
+    private opts: { countryCode?: string; now?: () => number; slot?: number } = {},
   ) {}
 
   private now() { return Math.floor((this.opts.now?.() ?? Date.now()) / 1000); }
@@ -171,15 +171,19 @@ export class History {
 
   /**
    * What arrived since a cursor from an earlier call ("n123"), or in the last `hours` without one. The answer's cursor
-   * is where the next call starts.
+   * is where the next call starts. A position means nothing on another WhatsApp number and would hide messages there, so
+   * a cursor from an extra number says which it is from ("n123.2") and works on that one only.
    */
   async whatsNew(o: { cursor?: string; hours?: number; perChat: number; maxChats: number }) {
     const c = o.cursor?.trim();
-    if (c && !/^n\d{1,15}$/.test(c)) throw new Error(`"${c}" is not a whats_new cursor. Leave it out to look back by hours`);
+    const m = /^n(\d{1,15})(?:\.(\d{1,3}))?$/.exec(c ?? '');
+    if (c && !m) throw new Error(`"${c}" is not a whats_new cursor. Leave it out to look back by hours`);
+    const slot = this.opts.slot ?? 1;
+    if (m && Number(m[2] ?? 1) !== slot) throw new Error(`The cursor "${c}" is from another of the user's WhatsApp numbers. Each number has its own: pass the \`number\` it came from, or leave the cursor out`);
     const { last, ...r } = await this.store.whatsNew({
-      after: c ? Number(c.slice(1)) : undefined, since: this.now() - (o.hours ?? WINDOW.whatsNew * 24) * 3600, perChat: o.perChat, maxChats: o.maxChats,
+      after: m ? Number(m[1]) : undefined, since: this.now() - (o.hours ?? WINDOW.whatsNew * 24) * 3600, perChat: o.perChat, maxChats: o.maxChats,
     });
-    return { ...r, cursor: `n${last}` };
+    return { ...r, cursor: slot === 1 ? `n${last}` : `n${last}.${slot}` };
   }
 
   /** Who talked how much. Default window: the last WINDOW.activity days up to now. */

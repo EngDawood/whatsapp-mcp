@@ -107,6 +107,12 @@ const pairCss = `
 /* the dashboard: a card for the linked phone (status on top, its actions below), then the agents */
 :root { --card: #ffffff; --soft: #f6f8f9; --ok-bg: #dcefe5; --ok-ink: #0b5d4b; --warn-bg: #fbeed8; --warn-ink: #7a4a0b; --busy-bg: #e1e9f5; --busy-ink: #1d4a85; }
 @media (prefers-color-scheme: dark) { :root { --card: #16232c; --soft: #132029; --ok-bg: #1d3d31; --ok-ink: #8fe0bf; --warn-bg: #3b2e17; --warn-ink: #f2c98a; --busy-bg: #1b2b40; --busy-ink: #a9c6f0; } }
+.cards { display: grid; gap: 14px; }
+.addnum { margin: 14px 0 0; }
+.addnum form, .ask form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.addnum input, .ask input { flex: 1 1 12rem; min-width: 0; width: auto; margin: 0; }
+.addnum button.primary { margin: 0; }
+.actions.ask form { flex: 1 1 100%; padding: 12px 16px; }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; }
 .card-body { padding: 16px 18px; display: grid; gap: 12px; }
 .card-body p { margin: 0; }
@@ -124,7 +130,7 @@ const pairCss = `
 .card-body .button { justify-self: start; }
 .warnline { border-left: 3px solid var(--warn-ink); padding-left: 12px; }
 .actions { display: flex; border-top: 1px solid var(--rule); background: var(--soft); }
-.actions > button { flex: 1; font: 550 .95rem/1 ui-sans-serif, system-ui, sans-serif; background: none; border: 0; padding: 15px 0; color: var(--ink); cursor: pointer; min-height: 44px; }
+.actions > button { flex: 1; font: 550 .95rem/1.2 ui-sans-serif, system-ui, sans-serif; background: none; border: 0; padding: 13px 8px; color: var(--ink); cursor: pointer; min-height: 44px; }
 .actions > button + button { border-left: 1px solid var(--rule); }
 .actions > button:hover { background: var(--fog); }
 .danger { color: var(--err) !important; }
@@ -151,6 +157,9 @@ export function pairPage(token: string, req: string | null) {
 const PAIR_JS = `
 var app = document.getElementById('app');
 var mode = 'qr', view = '', redirecting = false, shownCode = null;
+var LINK = null;    // the number being linked right now, or null while the dashboard shows
+var numbers = [];   // the account's numbers as last loaded, main first
+var room = false;   // may another number be added
 var tickIcon = '<svg class="tick" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
 function post(path, body) {
@@ -159,6 +168,7 @@ function post(path, body) {
 function get(path) {
   return fetch(path, { headers: { authorization: 'Bearer ' + T } }).then(function (r) { if (r.status === 401) throw new Error('expired'); return r.json(); });
 }
+function onLink(path) { return path + '?n=' + LINK; }
 function el(id) { return document.getElementById(id); }
 function fmt(n) { return Number(n).toLocaleString(); }
 function howto(steps) { return '<ol class="how">' + steps.map(function (s) { return '<li>' + s + '</li>'; }).join('') + '</ol>'; }
@@ -174,8 +184,8 @@ function qrScreen() {
     '<h1>Link your phone</h1>' +
     '<div class="link"><div class="qr" id="qr"><div class="qr-wait">Connecting to WhatsApp...</div></div>' +
     howto(['Open WhatsApp on your phone', 'Go to Settings, then Linked Devices', 'Tap Link a Device and scan this code']) + '</div>' +
-    '<p class="muted">The code refreshes by itself. <button class="text" id="switch" type="button">Use a phone number instead</button></p>' + LEAVE)) return;
-  wireErase();
+    '<p class="muted">The code refreshes by itself. <button class="text" id="switch" type="button">Use a phone number instead</button></p>' + foot())) return;
+  wireFoot();
   el('switch').onclick = function () { mode = 'code'; shownCode = null; };
 }
 
@@ -185,14 +195,14 @@ function codeScreen() {
     '<div id="codeArea"><form id="f"><label for="phone">Your WhatsApp number, with country code</label>' +
     '<input id="phone" inputmode="tel" autocomplete="tel" placeholder="+ country code, then your number" required autofocus>' +
     '<p id="codeErr" class="err" role="alert" style="margin:10px 0 0"></p><button class="primary" type="submit">Get code</button></form></div>' +
-    '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>' + LEAVE);
+    '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>' + foot());
   if (!first) return;
-  wireErase();
+  wireFoot();
   el('switch').onclick = function () { mode = 'qr'; };
   el('f').onsubmit = function (e) {
     e.preventDefault();
     var btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Requesting...';
-    post('/pair/code', { phone: el('phone').value }).then(function (r) { return r.json(); }).then(function (j) {
+    post(onLink('/pair/code'), { phone: el('phone').value }).then(function (r) { return r.json(); }).then(function (j) {
       if (j.code) {
         shownCode = j.code;
         var chars = j.code.replace(/[^A-Za-z0-9]/g, '').split('');
@@ -236,10 +246,19 @@ function rejectedScreen(s) {
 // someone who never finishes linking can still leave
 var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
 
+// the linking screens end with a way back when there is a dashboard to go back to, else with a way to leave for good
+function foot() { return numbers.length > 1 ? '<div class="quiet"><button class="text" id="back" type="button">Back to the dashboard</button></div>' : LEAVE; }
+function wireFoot() {
+  if (numbers.length < 2) return wireErase();
+  var n = numbers.filter(function (x) { return x.slot === LINK; })[0];
+  if (n) app.querySelector('h1').textContent += ': ' + n.label;
+  el('back').onclick = function () { LINK = null; restart(); };
+}
+
 function wireErase() {
   el('erase').onclick = function () {
     var row = el('relinkRow');
-    row.innerHTML = '<span>Delete every message and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button><span class="err" id="eraseErr" role="alert"></span>';
+    row.innerHTML = '<span>Delete every message' + (numbers.length > 1 ? ' of all ' + numbers.length + ' numbers' : '') + ' and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button><span class="err" id="eraseErr" role="alert"></span>';
     el('no').onclick = function () { row.parentNode.outerHTML = LEAVE; wireErase(); };
     el('yes').onclick = function () {
       var b = this; b.disabled = true; b.textContent = 'Deleting...';
@@ -290,20 +309,54 @@ function importing(s) { return s.running && (typeof s.progress === 'number' || !
 
 var asking = false; // a question is open on the card, so a refresh must not wipe it
 
-function dashboard(s) {
-  if (screen('dashboard', '<h1>WhatsApp MCP</h1><div id="card"></div><section class="section" aria-labelledby="agentsh"><h2 id="agentsh">Agents</h2><div id="agents"><p class="muted">Loading...</p></div></section>' + LEAVE)) {
+function dashboard() {
+  if (screen('dashboard', '<h1>WhatsApp MCP</h1><div id="cards" class="cards"></div><div id="addnum" class="addnum"></div><section class="section" aria-labelledby="agentsh"><h2 id="agentsh">Agents</h2><div id="agents"><p class="muted">Loading...</p></div></section>' + LEAVE)) {
     asking = false; wireErase(); el('agents').parentNode.appendChild(howToConnect()); loadAgents();
   }
-  if (!asking) el('card').replaceChildren(card(s));
+  if (asking) return;
+  el('cards').replaceChildren.apply(el('cards'), numbers.map(card));
+  addIdle();
+}
+
+function nameForm(value, button, onName, onCancel) {
+  var input = h('input', { type: 'text', maxlength: '40', required: '', 'aria-label': 'Name for this number', placeholder: 'A name, like Work or Personal' });
+  input.value = value;
+  var go = h('button', { type: 'submit', cls: 'primary', text: button }), err = h('span', { cls: 'err', role: 'alert' });
+  var f = h('form', {}, [input, go, h('button', { type: 'button', cls: 'text', text: 'Cancel', on: onCancel }), err]);
+  f.onsubmit = function (e) {
+    e.preventDefault(); go.disabled = true; err.textContent = '';
+    onName(input.value).catch(function (x) { go.disabled = false; err.textContent = /^HTTP/.test(x.message) ? 'That didn\\'t work. Try again.' : x.message; });
+  };
+  setTimeout(function () { input.focus(); }, 0);
+  return f;
+}
+function said(r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j; }); }
+
+function addIdle() {
+  el('addnum').replaceChildren(room ? h('button', { type: 'button', cls: 'text', text: 'Add another WhatsApp number', on: function () {
+    asking = true;
+    el('addnum').replaceChildren(nameForm('', 'Add and link', function (label) {
+      return post('/pair/numbers/add', { label: label }).then(said).then(function (j) { return load().then(function () { link(j.slot); }); });
+    }, function () { asking = false; dashboard(); }));
+  } }) : '');
+}
+
+// show the linking screen for one number
+function link(slot) {
+  asking = false; LINK = slot; mode = 'qr'; shownCode = null;
+  return post(onLink('/pair/start')).then(ok).then(restart, restart);
 }
 
 function card(s) {
-  var body = h('div', { cls: 'card-body' }), busy = importing(s);
-  var pill = busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : s.undecrypted ? ['Missing messages', 'warn'] : ['Linked', 'ok'];
+  var many = numbers.length > 1, name = many ? s.label : 'Your WhatsApp';
+  var body = h('div', { cls: 'card-body' }), busy = s.paired && importing(s);
+  var pill = s.broken ? ['Unavailable', 'warn'] : !s.paired ? ['Not linked', 'warn'] : busy ? ['Importing', 'busy'] : s.full ? ['Full', 'warn'] : s.lastFail ? ['Sync failing', 'warn'] : s.undecrypted ? ['Missing messages', 'warn'] : ['Linked', 'ok'];
   body.appendChild(h('div', { cls: 'card-head' }, [
-    h('div', {}, [h('div', { cls: 'label', text: 'Your WhatsApp' }), s.phone ? h('div', { cls: 'phone', dir: 'ltr', text: s.phone }) : null]),
+    h('div', {}, [h('div', { cls: 'label', text: name }), s.phone ? h('div', { cls: 'phone', dir: 'ltr', text: s.phone }) : null]),
     h('span', { cls: 'pill ' + pill[1], text: pill[0] })]));
-  if (busy) {
+  if (s.broken) {
+    body.appendChild(h('p', { cls: 'muted', text: 'This number could not be loaded just now. The page keeps trying.' }));
+  } else if (busy) {
     var pct = typeof s.progress === 'number' ? s.progress : null;
     body.appendChild(h('div', { cls: 'meter' + (pct === null ? ' wait' : '') }, [h('i', pct === null ? {} : { style: 'width:' + Math.max(4, pct) + '%' })]));
     body.appendChild(h('p', { cls: 'muted', text: s.messages ? fmt(s.messages) + ' messages from ' + fmt(s.chats) + ' chats so far' + (pct === null ? '' : ' (' + pct + '%)') : 'Waiting for WhatsApp to send your history...' }));
@@ -312,30 +365,49 @@ function card(s) {
     body.appendChild(h('div', { cls: 'stats' }, [['Last sync', ago(s.lastPull)], ['Messages', fmt(s.messages || 0)], ['Chats', fmt(s.chats || 0)]].map(function (x) {
       return h('div', {}, [h('span', { cls: 'k', text: x[0] }), h('span', { cls: 'v', text: x[1] })]);
     })));
-    if (s.lastFail) body.appendChild(h('p', { cls: 'warnline', text: s.lastFail.reason === 'no_backlog_signal'
+    if (!s.paired) body.appendChild(h('p', { cls: 'muted', text: s.messages ? 'No phone is linked, so no new messages arrive. What is stored is kept.' : 'Link the phone with this number to bring in its messages.' }));
+    if (s.paired && s.lastFail) body.appendChild(h('p', { cls: 'warnline', text: s.lastFail.reason === 'no_backlog_signal'
       ? 'WhatsApp stopped delivering new messages here. On your phone, remove this device under Linked Devices, then use "Unlink and scan again" below. Stored messages are kept.'
       : 'The latest sync failed (' + s.lastFail.reason + ', ' + ago(s.lastFail.at) + '), so newer messages may be missing.' }));
-    if (s.undecrypted) body.appendChild(h('p', { cls: 'warnline', text: fmt(s.undecrypted.n) + ' messages could not be decrypted (' + ago(s.undecrypted.at) + '), so some are probably missing. If this stays, remove this device under Linked Devices on your phone, then use "Unlink and scan again" below. Stored messages are kept.' }));
+    if (s.paired && s.undecrypted) body.appendChild(h('p', { cls: 'warnline', text: fmt(s.undecrypted.n) + ' messages could not be decrypted (' + ago(s.undecrypted.at) + '), so some are probably missing. If this stays, remove this device under Linked Devices on your phone, then use "Unlink and scan again" below. Stored messages are kept.' }));
     if (s.full) body.appendChild(h('p', { cls: 'warnline' }, ['This account has reached the size limit, so new messages are no longer being added.', s.contact ? h('span', {}, [' Message ', h('a', { href: 'https://x.com/' + s.contact, rel: 'noopener', text: '@' + s.contact }), ' on X.']) : null]));
     if (s.unnamed) body.appendChild(h('p', { cls: 'muted', text: fmt(s.unnamed) + ' chats are known only by phone number. Ask your agent to find their names in your contacts.' }));
   }
-  if (s.messages) body.appendChild(h('a', { cls: 'button', href: '/chats', text: 'Open your chats' }));
+  if (s.messages) body.appendChild(h('a', { cls: 'button', href: '/chats' + (s.slot === 1 ? '' : '?n=' + s.slot), text: many ? 'Open chats' : 'Open your chats' }));
 
   var actions = h('div', { cls: 'actions' });
-  function reset() { asking = false; dashboard(s); }
-  actions.appendChild(h('button', { type: 'button', cls: 'danger', text: 'Unlink and scan again', on: function () {
-    asking = true;
-    var q = h('span', { text: 'Unlink this phone? Your stored messages are kept.' });
-    var yes = h('button', { type: 'button', cls: 'danger', text: 'Unlink' });
-    yes.onclick = function () {
-      yes.disabled = true; yes.textContent = 'Unlinking...';
-      post('/pair/relink').then(ok).then(function () { location.reload(); }).catch(function () { yes.disabled = false; yes.textContent = 'Unlink'; q.textContent = 'That didn\\'t work. Try again?'; });
+  function reset() { asking = false; dashboard(); }
+  // a question in place of the card's buttons; the card stays put until it is answered
+  function confirm(question, label, doing, act) {
+    return function () {
+      asking = true;
+      var q = h('span', { text: question }), yes = h('button', { type: 'button', cls: 'danger', text: label });
+      yes.onclick = function () {
+        yes.disabled = true; yes.textContent = doing;
+        act().catch(function () { yes.disabled = false; yes.textContent = label; q.textContent = 'That didn\\'t work. Try again?'; });
+      };
+      actions.className = 'actions ask';
+      actions.replaceChildren(q, yes, h('button', { type: 'button', text: 'Cancel', on: reset }));
+      yes.focus();
     };
+  }
+  if (many && !s.broken) actions.appendChild(h('button', { type: 'button', text: 'Rename', 'aria-label': 'Rename ' + s.label, on: function () {
+    asking = true;
     actions.className = 'actions ask';
-    actions.replaceChildren(q, yes, h('button', { type: 'button', text: 'Cancel', on: reset }));
-    yes.focus();
+    actions.replaceChildren(nameForm(s.label, 'Save', function (label) {
+      return post('/pair/numbers/rename', { slot: s.slot, label: label }).then(said).then(load).then(reset);
+    }, reset));
   } }));
-  return h('article', { cls: 'card', 'aria-label': 'Your WhatsApp' }, [body, actions]);
+  if (!s.broken) actions.appendChild(s.paired
+    ? h('button', { type: 'button', cls: 'danger', text: 'Unlink and scan again', on: confirm('Unlink this phone? Your stored messages are kept.', 'Unlink', 'Unlinking...', function () {
+        return post('/pair/relink?n=' + s.slot).then(ok).then(function () { return link(s.slot); });
+      }) })
+    : h('button', { type: 'button', text: 'Link a phone', on: function () { link(s.slot); } }));
+  if (s.slot !== 1) actions.appendChild(h('button', { type: 'button', cls: 'danger', text: 'Remove', 'aria-label': 'Remove ' + s.label, on: confirm(
+    'Remove ' + s.label + ' and delete everything stored for it' + (s.messages ? ' (' + fmt(s.messages) + ' messages)' : '') + ', notes included? This can\\'t be undone.', 'Remove', 'Removing...', function () {
+      return post('/pair/numbers/remove', { slot: s.slot }).then(ok).then(load).then(reset);
+    }) }));
+  return h('article', { cls: 'card', 'aria-label': name }, [body, actions]);
 }
 
 function howToConnect() {
@@ -384,24 +456,42 @@ function finish() {
   });
 }
 
+// One loop at a time: restart() drops the running one, so an answer that was on its way can't draw over the new screen.
+var loop = 0, timer = 0;
+function restart() { clearTimeout(timer); loop++; tick(); }
+function load() { return get('/pair/numbers').then(function (r) { if (!r.numbers) throw new Error(r.error || 'failed'); numbers = r.numbers; room = numbers.length < r.max; }); }
+
 function tick() {
-  get('/pair/status').then(function (s) {
-    var next = 1500;
-    if (s.rejected) rejectedScreen(s);
-    else if (s.paired && REQ) { // an agent's sign-in: wait for the import, then hand back to it
-      if (s.running) importScreen(s);
-      else { screen('finishing', '<h1>' + tickIcon + 'Linked</h1><p>Finishing sign-in...</p>'); finish(); }
-    }
-    else if (s.paired) { dashboard(s); next = importing(s) ? 3000 : 30000; }
-    else if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
-    else codeScreen();
-    setTimeout(tick, next);
-  }).catch(function (e) {
+  var mine = loop;
+  function again(ms) { if (mine === loop) timer = setTimeout(tick, ms); }
+  (LINK === null ? load().then(function () { if (mine === loop) home(again); })
+    : get(onLink('/pair/status')).then(function (s) { if (mine === loop) linking(s, again); })
+  ).catch(function (e) {
     if (e.message === 'expired') {
       app.innerHTML = '<h1>Session expired</h1><p>Sign in again to continue.</p><a class="button" href="/setup">Sign in</a>';
-    } else { setTimeout(tick, 3000); }
+    } else { again(3000); }
   });
 }
 
-post('/pair/start').then(tick);
+function home(again) {
+  // nothing linked yet, or an agent's sign-in waiting on a first link: straight to linking
+  if (REQ || (numbers.length === 1 && !numbers[0].paired && !numbers[0].broken)) return void link(1);
+  dashboard();
+  again(numbers.some(function (n) { return n.broken || (n.paired && importing(n)); }) ? 3000 : 30000);
+}
+
+function linking(s, again) {
+  if (s.error) throw new Error(s.error);
+  if (s.rejected) rejectedScreen(s);
+  else if (s.paired && REQ) { // an agent's sign-in: wait for the import, then hand back to it
+    if (s.running) importScreen(s);
+    else { screen('finishing', '<h1>' + tickIcon + 'Linked</h1><p>Finishing sign-in...</p>'); finish(); }
+  }
+  else if (s.paired) { LINK = null; return restart(); }
+  else if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
+  else codeScreen();
+  again(1500);
+}
+
+tick();
 `;

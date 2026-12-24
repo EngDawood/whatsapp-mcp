@@ -10,9 +10,9 @@ import { History, type Live, type Records } from './history.js';
 import type { Env } from '../index.js';
 import type { Store } from '../store/store.js';
 
-export async function connect(env: Env, who: Identity | { userId: string; dek: string }) {
+export async function connect(env: Env, who: Identity | { userId: string; dek: string; slot?: number }) {
   const account = await unlockAccount(env, who);
   const [store, tz] = await Promise.all([account.history(), account.timezone()]);
-  const history = new History(store as unknown as Records, account as unknown as Live, tz, { countryCode: env.DEFAULT_COUNTRY_CODE });
+  const history = new History(store as unknown as Records, account as unknown as Live, tz, { countryCode: env.DEFAULT_COUNTRY_CODE, slot: who.slot });
   return { account, store: store as unknown as Store, history };
 }

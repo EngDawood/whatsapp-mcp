@@ -19,6 +19,8 @@ body { font-size: 15px; line-height: 1.45; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .searchbar { padding: 0 14px 8px; }
 .searchbar input { max-width: none; padding: 9px 12px; font-size: 0.95rem; }
+.number { font: 600 0.95rem/1.2 ui-sans-serif, system-ui, sans-serif; margin: 0 14px 8px; padding: 9px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--theirs); color: var(--ink); min-width: 0; }
+.number[hidden] { display: none; }
 .tabs { display: flex; gap: 4px; padding: 0 14px 8px; }
 .tabs button { flex: 1; font: 600 0.86rem/1 ui-sans-serif, system-ui, sans-serif; padding: 8px; border-radius: 8px; border: 1px solid var(--rule); background: none; color: var(--muted); cursor: pointer; }
 .tabs button[aria-selected="true"] { background: var(--action); border-color: var(--action); color: var(--action-ink); }
@@ -80,13 +82,16 @@ const js = String.raw`
 
   function h(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function api(path, opts) {
-    return fetch(path, Object.assign({ credentials: 'same-origin', headers: { 'x-wa': '1' } }, opts || {})).then(function (r) {
+    return fetch(forN(path), Object.assign({ credentials: 'same-origin', headers: { 'x-wa': '1' } }, opts || {})).then(function (r) {
       if (r.status === 401) { location.href = '/setup'; throw new Error('signed out'); }
       return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; });
     });
   }
   function enc(s) { return encodeURIComponent(s); }
-  function mediaUrl(chat, id) { return '/api/media?chat=' + enc(chat) + '&id=' + enc(id); }
+  // which WhatsApp number this page shows; every call carries it
+  var N = new URLSearchParams(location.search).get('n') || '1';
+  function forN(path) { return N === '1' ? path : path + (path.indexOf('?') < 0 ? '?' : '&') + 'n=' + enc(N); }
+  function mediaUrl(chat, id) { return forN('/api/media?chat=' + enc(chat) + '&id=' + enc(id)); }
 
   var dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
   var timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -169,10 +174,20 @@ const js = String.raw`
     });
   }
 
+  function numberPicker(numbers) {
+    var pick = $('number');
+    pick.hidden = numbers.length < 2;
+    if (pick.hidden) return;
+    pick.textContent = '';
+    numbers.forEach(function (n) { var o = h('option', null, n.label); o.value = String(n.slot); pick.appendChild(o); });
+    pick.value = N;
+  }
+
   function loadChats() {
     return api('/api/chats').then(function (j) {
       state.chats = j.chats;
       state.transcribe = Boolean(j.transcribe);
+      numberPicker(j.numbers || []);
       status.textContent = !j.paired ? 'WhatsApp is not linked. Stored messages are shown.'
         : j.lastFail && j.lastFail.reason === 'no_backlog_signal' ? 'WhatsApp stopped delivering new messages here (' + ago(j.lastFail.at) + '). Remove this device under Linked devices on your phone, then Unlink and scan again. Last good update ' + ago(j.lastPull) + '.'
         : j.lastFail ? 'Sync failed (' + j.lastFail.reason + ') ' + ago(j.lastFail.at) + '. Last good update ' + ago(j.lastPull) + '.'
@@ -376,7 +391,8 @@ const js = String.raw`
   $('tab-chats').onclick = function () { state.searching = false; setTab('chats'); };
   $('tab-unanswered').onclick = function () { state.searching = false; setTab('unanswered'); };
   $('sync').onclick = sync;
-  $('back').onclick = function () { app.classList.remove('open'); history.replaceState(null, '', location.pathname); };
+  $('number').onchange = function () { location.href = '/chats' + (this.value === '1' ? '' : '?n=' + enc(this.value)); };
+  $('back').onclick = function () { app.classList.remove('open'); history.replaceState(null, '', location.pathname + location.search); };
   q.oninput = function () { if (!q.value.trim()) state.searching = false; if (state.tab !== 'chats') setTab('chats'); else if (!state.searching) renderChats(); };
   q.onkeydown = function (e) {
     if (e.key === 'Enter' && q.value.trim()) { if (state.tab !== 'chats') setTab('chats'); runSearch(q.value.trim()); }
@@ -407,6 +423,7 @@ export function chatsPage() {
       <button class="iconbtn" id="sync" type="button" title="Check WhatsApp for new messages" aria-label="Refresh">${refreshIcon}</button>
       <a class="iconbtn" href="/" title="Dashboard">Dashboard</a>
     </div>
+    <select id="number" class="number" aria-label="WhatsApp number" hidden></select>
     <div class="searchbar"><input id="q" type="search" placeholder="Filter chats, Enter to search messages" aria-label="Filter chats or search messages" autocomplete="off"></div>
     <div class="tabs" role="tablist">
       <button id="tab-chats" role="tab" aria-selected="true" type="button">All chats</button>

@@ -22,6 +22,8 @@ import { Arrivals, type Undecrypted } from './arrivals.js';
 import { TEXT_MAX, authorOf, contentOf, fetchFile, isEmoji, uploadFile } from './send.js';
 import type { OutFile, Outgoing } from '../store/outbox.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
+import type { Vault } from '../account/vault.js';
+import type { WaNumber } from '../account/numbers.js';
 import { limitsOf, sendLimitOf, verdict } from '../account/limits.js';
 import { contactText, xHandle } from '../web/ui.js';
 import type { Env } from '../index.js';
@@ -77,6 +79,18 @@ const silent = (sink?: (level: string, args: unknown[]) => void) => {
   return l;
 };
 
+/** What a sealed number label is bound to (see the letters at the top of store/store.ts). */
+const LABEL = 'w';
+const cleanLabel = (s: string) => String(s ?? '').replace(/[\u0000-\u001f"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+/** Assistants pick a number by its label, so two can't share one. */
+function freeLabel(label: string, others: WaNumber[]): string {
+  const taken = new Set(others.map((n) => n.label.toLowerCase()));
+  if (!taken.has(label.toLowerCase())) return label;
+  let i = 2;
+  while (taken.has(`${label} ${i}`.toLowerCase())) i++;
+  return `${label} ${i}`;
+}
+
 /** What the Durable Object lends an open account: its storage, its config, the keyless flags and the event log. */
 export interface Host {
   ctx: DurableObjectState;
@@ -108,10 +122,39 @@ export class Account extends RpcTarget {
   private sessionAdded = 0;
   private historyProgress: number | null = null;
 
-  constructor(private host: Host, private auth: ReturnType<typeof sqliteAuthState>, private store: Store) { super(); }
+  constructor(private host: Host, private auth: ReturnType<typeof sqliteAuthState>, private store: Store, private vault: Vault) { super(); }
 
   /** The message store: chats, messages, search, names, notes. */
   history(): Store { return this.store; }
+
+  // ---------- the list of numbers, kept on the main one (see account/numbers.ts) ----------
+
+  /** The account's numbers, main first. The labels are the owner's words, so they are sealed. */
+  numbers(): WaNumber[] {
+    const list = JSON.parse(this.host.meta('numbers') || '[]') as { slot: number; l: string }[];
+    return list.length ? list.map((n) => ({ slot: n.slot, label: this.vault.open<string>(Buffer.from(n.l, 'base64'), LABEL) })) : [{ slot: 1, label: 'Main' }];
+  }
+  private saveNumbers(list: WaNumber[]) {
+    this.host.setMeta('numbers', JSON.stringify(list.map((n) => ({ slot: n.slot, l: Buffer.from(this.vault.seal(n.label, LABEL)).toString('base64') }))));
+  }
+  /** Put another number on the list. Null if there are already `max`. */
+  addNumber(label: string, max: number): number | null {
+    const list = this.numbers();
+    if (list.length >= max) return null;
+    let slot = 2;
+    while (list.some((n) => n.slot === slot)) slot++;
+    this.saveNumbers([...list, { slot, label: freeLabel(cleanLabel(label) || `Number ${slot}`, list) }]);
+    return slot;
+  }
+  /** False when there is no such number, or nothing is left of the label once cleaned. */
+  labelNumber(slot: number, label: string): boolean {
+    const list = this.numbers();
+    if (!list.some((n) => n.slot === slot) || !cleanLabel(label)) return false;
+    const others = list.filter((n) => n.slot !== slot);
+    this.saveNumbers(list.map((n) => (n.slot === slot ? { slot, label: freeLabel(cleanLabel(label), others) } : n)));
+    return true;
+  }
+  dropNumber(slot: number) { if (slot !== 1) this.saveNumbers(this.numbers().filter((n) => n.slot !== slot)); }
 
   isPaired(): boolean { return this.host.meta('paired') === '1'; }
   timezone(): string { return this.host.env.TIMEZONE || this.host.meta('tz') || 'UTC'; }
@@ -122,8 +165,9 @@ export class Account extends RpcTarget {
 
 
   /** Everything the pairing page needs, and a heartbeat that keeps the pairing session alive. */
-  pairStatus() {
-    this.lastPoll = Date.now();
+  /** `watching`: the linking screen is open, which keeps a pairing session going. The dashboard's cards only look. */
+  pairStatus(watching = true) {
+    if (watching) this.lastPoll = Date.now();
     let qrSvg: string | null = null;
     if (this.qr) {
       const q = qrcode(0, 'M');
@@ -254,7 +298,7 @@ export class Account extends RpcTarget {
   }
 
   linkInfo() {
-    return { paired: this.auth.isPaired(), lastPull: this.lastPull(), lastFail: this.lastFail(), undecrypted: this.undecrypted(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), lastFail: this.lastFail(), undecrypted: this.undecrypted(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
   }
 
   /** The linked number, for the owner's own dashboard. */
