@@ -224,6 +224,7 @@ export function buildServer(h: History, book: Notebook, acct: AccountOps, env: E
       description:
         'Search all messages (or one chat) for words, newest matches first. Words are matched whole, ignoring case and accents; several words must all appear; ' +
         '"quoted words" must appear together in order; a trailing * matches word starts (flight* finds flights). ' +
+        'A prefix on its own needs at least two letters: a* would match nearly every message, so it is refused instead of reading almost the whole history. ' +
         'Messages are stored encrypted, so each search decrypts the history, which takes a few seconds. Put every search you need in `queries` ' +
         'and the cost is paid once for all of them. Each hit shows its id; pass it to get_context to read the conversation around it. To find everything with a person, use list_chats to get their chat. If nobody by that name exists, see unnamed_chats.',
       inputSchema: {

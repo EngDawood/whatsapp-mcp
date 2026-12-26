@@ -204,6 +204,13 @@ check('case and accents are ignored', store.search({ queries: ['CAFE'], limit: 1
 check('several words must all appear', store.search({ queries: ['thursday flight'], limit: 10 }).hits[0].map((h) => h.id).join() === 's3');
 check('a quoted phrase must appear in order', store.search({ queries: ['"booked for thursday"'], limit: 10 }).hits[0].length === 1 && store.search({ queries: ['"thursday booked"'], limit: 10 }).hits[0].length === 0);
 check('a trailing star matches word starts', store.search({ queries: ['flight*'], limit: 10 }).hits[0].length === 2);
+check('a two-letter prefix is allowed', store.search({ queries: ['fl*'], limit: 10 }).hits[0].length === 2);
+check('a one-letter prefix on its own is refused, not run', throws(() => store.search({ queries: ['f*'], limit: 10 })));
+check('two one-letter prefixes together are still refused', throws(() => store.search({ queries: ['f* t*'], limit: 10 })));
+check('a one-letter prefix in Arabic is refused too', throws(() => store.search({ queries: ['ب*'], limit: 10 })));
+check('one broad query refuses the batch, with the fix in the message', throws(() => store.search({ queries: ['flights', 'f*'], limit: 10 })));
+check('another word narrows a one-letter prefix enough to allow it', store.search({ queries: ['thursday f*'], limit: 10 }).hits[0].map((h) => h.id).join() === 's3,s1');
+check('a single letter without a star is an ordinary word search', store.search({ queries: ['a'], limit: 10 }).hits[0].length === 0);
 check('Hebrew works', store.search({ queries: ['שלומך'], limit: 10 }).hits[0].map((h) => h.id).join() === 's4');
 check('results are newest first', store.search({ queries: ['thursday'], limit: 10 }).hits[0].map((h) => h.id).join() === 's3,s1');
 check('a chat can be searched alone', store.search({ queries: ['thursday'], chat: GILAD, limit: 10 }).hits[0].map((h) => h.id).join() === 's1');
@@ -404,7 +411,7 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
     return rows.filter((r) => (!o.chat || r.chat === vault.pid('jid', o.chat)) && (!o.since || r.ts >= o.since) && (!o.until || r.ts <= o.until)
       && matches(vault.open(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength), 'm').b, terms)).map((r) => r.ts);
   };
-  const queries = ['lunch', 'lunch*', 'lunc*', 'l*', '"w1x w2x"', 'w1x w2x', 'zebra unicorn', 'zebra-unicorn', 'שלום', 'cafe', 'nothinglikethis', 'meeting dinner'];
+  const queries = ['lunch', 'lunch*', 'lunc*', 'lu*', '"w1x w2x"', 'w1x w2x', 'zebra unicorn', 'zebra-unicorn', 'שלום', 'cafe', 'nothinglikethis', 'meeting dinner'];
   const agree = (label: string) => {
     let bad = 0;
     for (const q of queries) for (const o of [{ limit: 25 }, { limit: 500 }, { chat: chats[1], limit: 10 }, { since: 30_000, until: 60_000, limit: 15 }]) {

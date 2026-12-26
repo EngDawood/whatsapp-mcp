@@ -113,7 +113,7 @@ Workers Paid is required: the first history import needs more CPU than the free 
 
 **Search reads a block per match, not the whole history.** Each block of about 128 messages carries a keyed filter of the words it can't contain, and a search decrypts only the blocks that might match. Several queries share one pass, so `search_messages` takes a list.
 
-**Search is exact words.** Whole words, case and accents ignored. Arabic is matched the way people write it: diacritics and tatweel dropped, أ إ آ as ا, ى as ي, ة as ه, Arabic-Indic digits as 0-9, and the prefixes ال, بال, كال and لل stripped, so الطلب and طلب find each other. Several words must all appear, "quoted words" must appear together in order, and a trailing `*` matches word starts. Not fuzzy, no stemming.
+**Search is exact words.** Whole words, case and accents ignored. Arabic is matched the way people write it: diacritics and tatweel dropped, أ إ آ as ا, ى as ي, ة as ه, Arabic-Indic digits as 0-9, and the prefixes ال, بال, كال and لل stripped, so الطلب and طلب find each other. Several words must all appear, "quoted words" must appear together in order, and a trailing `*` matches word starts. A one-letter prefix on its own (`a*`) is refused with the fix in the message, since it would read nearly everything; give it two letters (`fl*`) or add another word. Not fuzzy, no stemming.
 
 **You get what WhatsApp sends.** The first link imports whatever history WhatsApp hands a new device, once per link. Relinking keeps stored messages and fills in what is missing.
 
@@ -354,7 +354,6 @@ Local: `npm run dev` with a `.dev.vars` containing `WA_OWNER_PASSWORD=...`. Link
 - If WhatsApp logs the device out, nothing says so until the next `link_status`.
 - Nothing changes the password yet (`rewrap` in `vault.ts` and `replaceAccount` exist; nothing calls them).
 - Wrong-password lockouts can lock the owner out of new sign-ins for up to an hour; connected assistants keep working.
-- One-letter prefix searches (`a*`) read nearly everything.
 
 ## Origin and license
 
