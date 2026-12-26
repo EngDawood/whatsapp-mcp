@@ -722,6 +722,15 @@ export class Store extends RpcTarget {
    */
   search(opts: { queries: string[]; chat?: string; since?: number; until?: number; limit: number }): { hits: SearchHit[][]; scanned: number } {
     const wants = opts.queries.map((q) => ({ terms: parseQuery(q), hits: [] as SearchHit[] }));
+    // A one-letter prefix (a*) sits in nearly every block's filter, so on its own it decrypts almost the
+    // whole history to answer. Refuse it with the fix, unless another term narrows the search first
+    // (zebra a* is cheap: the filter must hold zebra too). Two letters (fl*) narrow enough to allow.
+    for (const [i, w] of wants.entries()) {
+      const broad = (t: Term) => t.prefix && [...t.tokens[t.tokens.length - 1]].length < 2;
+      if (w.terms.length && w.terms.every(broad)) {
+        throw new Error(`"${opts.queries[i]}" is too broad: a one-letter prefix like a* matches nearly every message, so answering it reads almost the whole history. Give the prefix at least two letters (fl*), or add another word.`);
+      }
+    }
     const live = new Set(wants.filter((w) => w.terms.length));
     if (!live.size) return { hits: wants.map(() => []), scanned: 0 };
     if (!this.index.ready()) this.index.build(); // a store from before the index: build it once, now
